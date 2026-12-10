@@ -15,6 +15,7 @@ pub mod hashab;
 pub mod itunesdb;
 pub mod library;
 pub mod edit;
+pub mod ffi;
 pub mod playlist;
 pub mod remove;
 pub mod volume;
