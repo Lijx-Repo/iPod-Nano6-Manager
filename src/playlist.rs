@@ -31,9 +31,9 @@ pub struct PlaylistSummary {
 }
 
 /// mhsd donde viven las listas normales.
-const PLAYLIST_SETS: [u32; 2] = [2, 3];
+pub(crate) const PLAYLIST_SETS: [u32; 2] = [2, 3];
 /// Orden "manual" (el de la propia lista).
-const SORT_MANUAL: u32 = 1;
+pub(crate) const SORT_MANUAL: u32 = 1;
 
 fn is_master(p: &Chunk) -> bool {
     p.header.get(0x14).is_some_and(|&b| b != 0)
@@ -406,7 +406,7 @@ fn renumber_names(tx: &Transaction) -> Result<()> {
 }
 
 /// `item_to_container.physical_order` correlativo desde 0, conservando el orden.
-fn renumber_items(tx: &Transaction, container: i64) -> Result<()> {
+pub(crate) fn renumber_items(tx: &Transaction, container: i64) -> Result<()> {
     let rows: Vec<i64> = tx
         .prepare("SELECT rowid FROM item_to_container WHERE container_pid = ? ORDER BY physical_order, rowid")?
         .query_map([container], |r| r.get(0))?

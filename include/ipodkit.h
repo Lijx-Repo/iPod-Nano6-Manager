@@ -230,6 +230,48 @@ IPODKIT_API int ipodkit_playlist_add_tracks(const ipodkit_ipod *ipod, uint64_t i
 IPODKIT_API int ipodkit_playlist_remove_tracks(const ipodkit_ipod *ipod, uint64_t id, const uint64_t *dbids,
                                                size_t count, size_t *out_removed);
 
+/* ------------------------------------------------------------------ revisar y reparar */
+
+#define IPODKIT_PROBLEM_BAD_SIGNATURE 1     /* firmas no válidas */
+#define IPODKIT_PROBLEM_ORPHAN_AUDIO 2      /* audio que no es de ninguna canción (path) */
+#define IPODKIT_PROBLEM_MISSING_AUDIO 3     /* canción sin su archivo (dbid, path) */
+#define IPODKIT_PROBLEM_UNUSED_ARTWORK 4    /* portada que no usa ninguna canción */
+#define IPODKIT_PROBLEM_BROKEN_ARTWORK 5    /* canción con una portada que no existe (dbid) */
+#define IPODKIT_PROBLEM_PLAYLIST_DANGLING 6 /* lista con canciones que ya no existen */
+#define IPODKIT_PROBLEM_PLAYLIST_HIDDEN 7   /* lista que el iPod no muestra */
+#define IPODKIT_PROBLEM_ALBUM_COUNT 8       /* recuento de canciones de un álbum mal */
+#define IPODKIT_PROBLEM_TRACK_MISMATCH 9    /* canción en una base y no en la otra (dbid) */
+#define IPODKIT_PROBLEM_BROKEN_REFERENCE 10 /* referencias rotas dentro de la base */
+#define IPODKIT_PROBLEM_SQLITE_CORRUPT 11   /* base SQLite dañada */
+
+typedef struct ipodkit_problem {
+    int kind;                 /* IPODKIT_PROBLEM_* */
+    const char *description;  /* en español, para mostrar */
+    bool fixable;             /* lo arregla ipodkit_repair sin opciones */
+    bool fixable_with_option; /* lo arregla con orphans o remove_missing */
+    uint64_t dbid;            /* 0 si no aplica */
+    const char *path;         /* NULL si no aplica */
+} ipodkit_problem;
+
+typedef struct ipodkit_problems ipodkit_problems;
+
+/* Revisa la biblioteca (solo lee). */
+IPODKIT_API int ipodkit_check(const ipodkit_ipod *ipod, ipodkit_problems **out);
+IPODKIT_API size_t ipodkit_problems_count(const ipodkit_problems *list);
+IPODKIT_API int ipodkit_problems_get(const ipodkit_problems *list, size_t index, ipodkit_problem *out);
+IPODKIT_API void ipodkit_problems_free(ipodkit_problems *list);
+
+#define IPODKIT_ORPHANS_KEEP 0   /* dejar el audio huérfano */
+#define IPODKIT_ORPHANS_DELETE 1 /* borrarlo */
+#define IPODKIT_ORPHANS_ADOPT 2  /* añadirlo a la biblioteca (MP3/AAC) */
+
+/* Repara lo que se pueda, todo de una vez (si algo falla, el iPod queda como estaba).
+ * Siempre: firmas, portadas sin usar o rotas, listas con canciones que no existen o que
+ * el iPod no muestra, recuentos de álbumes. Según opciones: audio huérfano y canciones
+ * sin audio. fixed y remaining pueden ser NULL. */
+IPODKIT_API int ipodkit_repair(const ipodkit_ipod *ipod, int orphans, bool remove_missing, size_t *fixed,
+                               ipodkit_problems **remaining);
+
 /* ------------------------------------------------------------------ unidad (Windows) */
 
 /* Expulsa la unidad (p. ej. "F:\\") y espera hasta timeout_ms a que desaparezca.

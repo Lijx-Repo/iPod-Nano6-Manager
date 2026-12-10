@@ -781,6 +781,156 @@ pub unsafe extern "C" fn ipodkit_playlist_remove_tracks(
     })
 }
 
+// ---------------------------------------------------------------- revisar y reparar
+
+pub const IPODKIT_PROBLEM_BAD_SIGNATURE: c_int = 1;
+pub const IPODKIT_PROBLEM_ORPHAN_AUDIO: c_int = 2;
+pub const IPODKIT_PROBLEM_MISSING_AUDIO: c_int = 3;
+pub const IPODKIT_PROBLEM_UNUSED_ARTWORK: c_int = 4;
+pub const IPODKIT_PROBLEM_BROKEN_ARTWORK: c_int = 5;
+pub const IPODKIT_PROBLEM_PLAYLIST_DANGLING: c_int = 6;
+pub const IPODKIT_PROBLEM_PLAYLIST_HIDDEN: c_int = 7;
+pub const IPODKIT_PROBLEM_ALBUM_COUNT: c_int = 8;
+pub const IPODKIT_PROBLEM_TRACK_MISMATCH: c_int = 9;
+pub const IPODKIT_PROBLEM_BROKEN_REFERENCE: c_int = 10;
+pub const IPODKIT_PROBLEM_SQLITE_CORRUPT: c_int = 11;
+
+pub const IPODKIT_ORPHANS_KEEP: c_int = 0;
+pub const IPODKIT_ORPHANS_DELETE: c_int = 1;
+pub const IPODKIT_ORPHANS_ADOPT: c_int = 2;
+
+/// Un problema de `ipodkit_check`. Los textos valen mientras viva la lista.
+#[repr(C)]
+pub struct IpodkitProblem {
+    /// IPODKIT_PROBLEM_*.
+    pub kind: c_int,
+    pub description: *const c_char,
+    /// Lo arregla `ipodkit_repair` sin opciones extra.
+    pub fixable: bool,
+    /// Lo arregla `ipodkit_repair` con la opción de huérfanos o de quitar canciones sin audio.
+    pub fixable_with_option: bool,
+    /// Canción afectada (0 si no aplica).
+    pub dbid: u64,
+    /// Archivo afectado (NULL si no aplica).
+    pub path: *const c_char,
+}
+
+/// Lista de problemas (opaca).
+pub struct IpodkitProblems {
+    items: Vec<(crate::check::Problem, CString, Option<CString>)>,
+}
+
+fn problems(v: Vec<crate::check::Problem>) -> *mut IpodkitProblems {
+    use crate::check::Problem as P;
+    let items = v
+        .into_iter()
+        .map(|p| {
+            let d = cstring(&p.describe());
+            let path = match &p {
+                P::OrphanAudio { path, .. } | P::MissingAudio { path, .. } => Some(cstring(&path.to_string_lossy())),
+                _ => None,
+            };
+            (p, d, path)
+        })
+        .collect();
+    Box::into_raw(Box::new(IpodkitProblems { items }))
+}
+
+/// Revisa la biblioteca (solo lee). `*out` recibe la lista de problemas (vacía si no hay).
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_check(ipod: *const Ipod, out: *mut *mut IpodkitProblems) -> c_int {
+    guard(|| {
+        if out.is_null() {
+            return Err(Fail::Arg("out es NULL".into()));
+        }
+        out.write(problems(handle(ipod, "ipod")?.check()?));
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_problems_count(list: *const IpodkitProblems) -> usize {
+    list.as_ref().map_or(0, |l| l.items.len())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_problems_get(list: *const IpodkitProblems, index: usize, out: *mut IpodkitProblem) -> c_int {
+    use crate::check::{OrphanAction, Problem as P, RepairOptions};
+    guard(|| {
+        let l = handle(list, "list")?;
+        if out.is_null() {
+            return Err(Fail::Arg("out es NULL".into()));
+        }
+        let (p, d, path) = l
+            .items
+            .get(index)
+            .ok_or_else(|| Fail::Arg(format!("índice {index} fuera de la lista ({} problemas)", l.items.len())))?;
+        let kind = match p {
+            P::BadSignature { .. } => IPODKIT_PROBLEM_BAD_SIGNATURE,
+            P::OrphanAudio { .. } => IPODKIT_PROBLEM_ORPHAN_AUDIO,
+            P::MissingAudio { .. } => IPODKIT_PROBLEM_MISSING_AUDIO,
+            P::UnusedArtwork { .. } => IPODKIT_PROBLEM_UNUSED_ARTWORK,
+            P::BrokenArtwork { .. } => IPODKIT_PROBLEM_BROKEN_ARTWORK,
+            P::PlaylistDanglingTracks { .. } => IPODKIT_PROBLEM_PLAYLIST_DANGLING,
+            P::PlaylistHidden { .. } => IPODKIT_PROBLEM_PLAYLIST_HIDDEN,
+            P::AlbumCountWrong { .. } => IPODKIT_PROBLEM_ALBUM_COUNT,
+            P::TrackMismatch { .. } => IPODKIT_PROBLEM_TRACK_MISMATCH,
+            P::BrokenReference { .. } => IPODKIT_PROBLEM_BROKEN_REFERENCE,
+            P::SqliteCorrupt { .. } => IPODKIT_PROBLEM_SQLITE_CORRUPT,
+        };
+        let dbid = match p {
+            P::MissingAudio { dbid, .. } | P::BrokenArtwork { dbid, .. } | P::TrackMismatch { dbid, .. } => *dbid,
+            _ => 0,
+        };
+        let fixable = p.fixable(&RepairOptions::default());
+        out.write(IpodkitProblem {
+            kind,
+            description: d.as_ptr(),
+            fixable,
+            fixable_with_option: !fixable && p.fixable(&RepairOptions { orphans: OrphanAction::Delete, remove_missing: true }),
+            dbid,
+            path: path.as_ref().map_or(ptr::null(), |s| s.as_ptr()),
+        });
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_problems_free(list: *mut IpodkitProblems) {
+    if !list.is_null() {
+        drop(Box::from_raw(list));
+    }
+}
+
+/// Repara lo que se pueda (en un lote: si algo falla, el iPod queda como estaba).
+/// `orphans`: IPODKIT_ORPHANS_KEEP / _DELETE / _ADOPT. `remove_missing`: quitar canciones sin
+/// audio. `fixed` (puede ser NULL) recibe cuántos problemas se han arreglado y `remaining`
+/// (puede ser NULL) los que quedan.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_repair(
+    ipod: *const Ipod,
+    orphans: c_int,
+    remove_missing: bool,
+    fixed: *mut usize,
+    remaining: *mut *mut IpodkitProblems,
+) -> c_int {
+    use crate::check::{OrphanAction, RepairOptions};
+    guard(|| {
+        let orphans = match orphans {
+            IPODKIT_ORPHANS_KEEP => OrphanAction::Keep,
+            IPODKIT_ORPHANS_DELETE => OrphanAction::Delete,
+            IPODKIT_ORPHANS_ADOPT => OrphanAction::Adopt,
+            v => return Err(Fail::Arg(format!("orphans = {v}: usa IPODKIT_ORPHANS_*"))),
+        };
+        let r = handle(ipod, "ipod")?.repair(&RepairOptions { orphans, remove_missing }, &LIBGPOD_RND)?;
+        put(fixed, r.fixed.len());
+        if !remaining.is_null() {
+            remaining.write(problems(r.remaining));
+        }
+        Ok(())
+    })
+}
+
 // ---------------------------------------------------------------- unidad
 
 /// Expulsa la unidad de `root` (p. ej. "F:\\") y espera hasta `timeout_ms` a que desaparezca.
