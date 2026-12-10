@@ -18,3 +18,6 @@ plist = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 sha1 = "0.10"
 thiserror = "1"
+
+[build-dependencies]
+cc = "1"

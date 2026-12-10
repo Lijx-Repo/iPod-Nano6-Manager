@@ -92,7 +92,17 @@ fn run(root: &str) -> ipodkit::Result<()> {
             println!("Bloques:         {} en el archivo, {} en el cbk", c.blocks_expected, c.blocks_in_cbk);
             println!("SHA1 de bloques: {}", if c.mismatched_blocks.is_empty() { "correctos".into() } else { format!("fallan {:?}", c.mismatched_blocks) });
             println!("SHA1 final:      {}", if c.final_sha1_ok { "correcto" } else { "NO coincide" });
-            println!("hashAB:          {}… (sin verificar)", hex(&cbk.signature[..8]));
+            println!("hashAB:          {}…", hex(&cbk.signature[..8]));
+        }
+        Err(e) => println!("no disponible: {e}"),
+    }
+
+    println!("\n== Verificación hashAB ==");
+    match ipod.verify_hashab() {
+        Ok(v) => {
+            let ok = |b: bool| if b { "VÁLIDA" } else { "NO válida" };
+            println!("Locations.itdb.cbk: {}", ok(v.cbk_ok));
+            println!("Cabecera iTunesCDB: {}", ok(v.itunesdb_ok));
         }
         Err(e) => println!("no disponible: {e}"),
     }

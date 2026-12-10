@@ -6,8 +6,8 @@
 //! [20 bytes]  final_sha1 = SHA1(sha1_bloque_0 || sha1_bloque_1 || …)
 //! [20 bytes]  SHA1 de cada bloque de 1024 bytes de Locations.itdb
 //! ```
-//! Aquí se comprueban las dos partes SHA1. El hashAB en sí necesita el
-//! algoritmo de firma, que aún no está implementado.
+//! Aquí se comprueban las dos partes SHA1; la firma hashAB se comprueba con
+//! [`crate::hashab::verify`] sobre `final_sha1`.
 
 use crate::{fmt_err, Result};
 use sha1::{Digest, Sha1};
@@ -72,9 +72,10 @@ impl Cbk {
     }
 }
 
-/// SHA1 de cada bloque de 1024 bytes (el último puede ser más corto).
+/// SHA1 de cada bloque completo de 1024 bytes. Igual que libgpod, un último bloque
+/// incompleto se ignora (en la práctica no ocurre: SQLite usa páginas de 1024 o más).
 pub fn block_hashes(data: &[u8]) -> Vec<[u8; 20]> {
-    data.chunks(BLOCK_SIZE).map(|b| Sha1::digest(b).into()).collect()
+    data.chunks_exact(BLOCK_SIZE).map(|b| Sha1::digest(b).into()).collect()
 }
 
 /// SHA1 de la concatenación de los SHA1 de bloque.

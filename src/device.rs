@@ -1,11 +1,21 @@
 //! Punto de entrada: un iPod montado (o una copia de su carpeta `iPod_Control`).
 
 use crate::cbk::{Cbk, CbkCheck};
-use crate::itunesdb::{Database, HASHAB_LEN};
+use crate::hashab::{self, SIGNATURE_LEN};
+use crate::itunesdb::{Database, HASHAB_LEN, MHBD_HASHAB_OFFSET};
 use crate::library::SqliteDb;
 use crate::sysinfo::SysInfo;
 use crate::{Error, Result};
 use std::path::{Path, PathBuf};
+
+/// Resultado de comprobar las firmas hashAB de un iPod.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HashAbCheck {
+    /// `Locations.itdb.cbk`: SHA1 de bloques + firma hashAB.
+    pub cbk_ok: bool,
+    /// Firma hashAB en la cabecera de iTunesCDB/iTunesDB.
+    pub itunesdb_ok: bool,
+}
 
 pub struct Ipod {
     /// Raíz del dispositivo (la carpeta que contiene `iPod_Control`).
@@ -66,6 +76,34 @@ impl Ipod {
             .collect();
         paths.sort();
         paths.iter().map(|p| SqliteDb::inspect(p)).collect()
+    }
+
+    /// UUID de 8 bytes para hashAB: los primeros 8 bytes del FireWireGUID (con ceros si es más corto).
+    pub fn hashab_uuid(&self) -> Result<[u8; 8]> {
+        let guid = self
+            .sysinfo()?
+            .firewire_guid
+            .ok_or_else(|| Error::NotFound("FireWireGUID en SysInfoExtended".into()))?;
+        let mut uuid = [0u8; 8];
+        let n = guid.len().min(8);
+        uuid[..n].copy_from_slice(&guid[..n]);
+        Ok(uuid)
+    }
+
+    /// Comprueba las dos firmas hashAB: la del `.cbk` y la de la cabecera de iTunesCDB.
+    pub fn verify_hashab(&self) -> Result<HashAbCheck> {
+        let uuid = self.hashab_uuid()?;
+
+        let (cbk, cbk_sha1) = self.check_locations_cbk()?;
+        let sig: [u8; SIGNATURE_LEN] = cbk.signature.as_slice().try_into().unwrap();
+        let cbk_ok = cbk_sha1.sha1_parts_ok() && hashab::verify(&sig, &cbk.final_sha1, &uuid);
+
+        let file = std::fs::read(self.itunesdb_path()?)?;
+        let itunesdb_ok = match (file.get(MHBD_HASHAB_OFFSET..MHBD_HASHAB_OFFSET + SIGNATURE_LEN), hashab::itunesdb_sha1(&file)) {
+            (Some(sig), Some(sha1)) => hashab::verify(sig.try_into().unwrap(), &sha1, &uuid),
+            _ => false,
+        };
+        Ok(HashAbCheck { cbk_ok, itunesdb_ok })
     }
 
     /// Lee `Locations.itdb.cbk` y comprueba sus SHA1 contra `Locations.itdb`.

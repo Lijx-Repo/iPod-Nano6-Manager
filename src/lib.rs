@@ -4,10 +4,11 @@
 //! - `iPod_Control/Device/SysInfoExtended` (modelo, número de serie, FireWireGUID…)
 //! - `iPod_Control/iTunes/iTunesDB` o `iTunesCDB` (base de datos binaria, comprimida o no)
 //! - `iPod_Control/iTunes/iTunes Library.itlp/*.itdb` (bases SQLite usadas desde el nano 5G)
-//! - `Locations.itdb.cbk` (estructura de la firma; la parte hashAB aún no se verifica)
+//! - Firmas hashAB de `Locations.itdb.cbk` y de la cabecera de iTunesCDB (verificación)
 
 pub mod cbk;
 pub mod device;
+pub mod hashab;
 pub mod itunesdb;
 pub mod library;
 pub mod sysinfo;
