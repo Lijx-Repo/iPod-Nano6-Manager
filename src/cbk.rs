@@ -72,6 +72,20 @@ impl Cbk {
     }
 }
 
+/// Genera `Locations.itdb.cbk` firmado con hashAB para el contenido de `Locations.itdb`.
+pub fn build_hashab(locations_itdb: &[u8], uuid: &[u8; 8], rnd: &[u8; 23]) -> Vec<u8> {
+    let blocks = block_hashes(locations_itdb);
+    let final_sha1 = final_hash(&blocks);
+    let sig = crate::hashab::compute(&final_sha1, uuid, rnd);
+    let mut out = Vec::with_capacity(sig.len() + 20 * (blocks.len() + 1));
+    out.extend_from_slice(&sig);
+    out.extend_from_slice(&final_sha1);
+    for b in &blocks {
+        out.extend_from_slice(b);
+    }
+    out
+}
+
 /// SHA1 de cada bloque completo de 1024 bytes. Igual que libgpod, un último bloque
 /// incompleto se ignora (en la práctica no ocurre: SQLite usa páginas de 1024 o más).
 pub fn block_hashes(data: &[u8]) -> Vec<[u8; 20]> {
