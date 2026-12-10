@@ -34,6 +34,8 @@ pub struct HashAbCheck {
 pub struct Ipod {
     /// Raíz del dispositivo (la carpeta que contiene `iPod_Control`).
     pub root: PathBuf,
+    /// En un lote: dónde va el audio y qué hay pendiente (ver `crate::batch`).
+    pub(crate) staging: Option<std::sync::Arc<crate::batch::Staging>>,
 }
 
 impl Ipod {
@@ -42,7 +44,7 @@ impl Ipod {
         if !root.join("iPod_Control").is_dir() {
             return Err(Error::NotFound(format!("{}\\iPod_Control", root.display())));
         }
-        Ok(Self { root })
+        Ok(Self { root, staging: None })
     }
 
     pub fn control_dir(&self) -> PathBuf {

@@ -74,6 +74,29 @@ IPODKIT_API int ipodkit_device_info(const ipodkit_ipod *ipod, char **model, char
 /* Comprueba las firmas de la base de datos (Locations.itdb.cbk e iTunesCDB). */
 IPODKIT_API int ipodkit_verify(const ipodkit_ipod *ipod, bool *cbk_ok, bool *itunesdb_ok);
 
+/* ------------------------------------------------------------------ lotes */
+
+/* Un lote agrupa muchas operaciones y escribe la base en el iPod una sola vez, al final.
+ * Es mucho más rápido para añadir o cambiar muchas canciones, y si se cancela (o falla
+ * algo antes de confirmar) el iPod queda como estaba.
+ *
+ *   ipodkit_batch *b;
+ *   ipodkit_batch_begin(ipod, &b);
+ *   const ipodkit_ipod *w = ipodkit_batch_ipod(b);
+ *   ipodkit_add_track(w, ...);  ipodkit_edit_track(w, ...);  ...
+ *   ipodkit_batch_commit(b);    // o ipodkit_batch_abort(b)
+ *
+ * El audio de las canciones nuevas se copia al iPod en el momento; el de las borradas se
+ * quita al confirmar. Mientras el lote esté abierto no hay que escribir con el iPod
+ * original. Tanto commit como abort cierran el lote. */
+typedef struct ipodkit_batch ipodkit_batch;
+
+IPODKIT_API int ipodkit_batch_begin(const ipodkit_ipod *ipod, ipodkit_batch **out);
+/* El iPod de trabajo del lote; vale hasta cerrarlo. No se cierra con ipodkit_close. */
+IPODKIT_API const ipodkit_ipod *ipodkit_batch_ipod(const ipodkit_batch *batch);
+IPODKIT_API int ipodkit_batch_commit(ipodkit_batch *batch);
+IPODKIT_API int ipodkit_batch_abort(ipodkit_batch *batch);
+
 /* ------------------------------------------------------------------ canciones */
 
 typedef struct ipodkit_track {

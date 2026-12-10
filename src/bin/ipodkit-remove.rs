@@ -23,16 +23,18 @@ fn main() {
     }
     let run = || -> ipodkit::Result<bool> {
         let ipod = Ipod::open(root)?;
+        // Un lote: la base se escribe una vez al final y, si algo falla, el iPod queda como estaba.
+        let batch = ipod.batch()?;
         let mut all_ok = true;
         for q in &args[1..] {
-            let found = ipod.find_tracks(q)?;
+            let found = batch.find_tracks(q)?;
             match found.len() {
                 0 => {
                     eprintln!("'{q}': no hay ninguna canción");
                     all_ok = false;
                 }
                 1 => {
-                    let r = ipod.remove_track(found[0].dbid, &hashab::LIBGPOD_RND)?;
+                    let r = batch.remove_track(found[0].dbid, &hashab::LIBGPOD_RND)?;
                     println!("Borrada [{}] {} ({})", r.id, r.title.as_deref().unwrap_or("?"), r.location.as_deref().unwrap_or("sin archivo"));
                     if r.album_removed {
                         println!("  también su álbum, que se ha quedado vacío");
@@ -53,6 +55,7 @@ fn main() {
                 }
             }
         }
+        batch.commit()?;
         let v = ipod.verify_hashab()?;
         println!("Canciones: {}", ipod.database()?.tracks.len());
         println!("Firmas: .cbk {} / iTunesCDB {}", ok(v.cbk_ok), ok(v.itunesdb_ok));

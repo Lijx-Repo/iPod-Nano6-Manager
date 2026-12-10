@@ -42,6 +42,8 @@ fn main() {
     }
     let run = || -> ipodkit::Result<()> {
         let ipod = Ipod::open(root)?;
+        // Un lote: la base se escribe una vez al final y, si algo falla, el iPod queda como estaba.
+        let batch = ipod.batch()?;
         for f in &args[1..] {
             let mut info = TrackInfo::from_file(Path::new(f))?;
             if let Some(t) = &title {
@@ -53,7 +55,7 @@ fn main() {
             if info.artwork.is_none() {
                 println!("(sin portada: el archivo no lleva imagen incrustada)");
             }
-            let added = ipod.add_track(Path::new(f), &info, &hashab::LIBGPOD_RND)?;
+            let added = batch.add_track(Path::new(f), &info, &hashab::LIBGPOD_RND)?;
             println!(
                 "Añadida: {} — {} ({}) → {}",
                 info.artist.as_deref().unwrap_or("?"),
@@ -67,6 +69,7 @@ fn main() {
                 None => {}
             }
         }
+        batch.commit()?;
         let v = ipod.verify_hashab()?;
         println!("Canciones: {}", ipod.database()?.tracks.len());
         println!("Firmas: .cbk {} / iTunesCDB {}", ok(v.cbk_ok), ok(v.itunesdb_ok));

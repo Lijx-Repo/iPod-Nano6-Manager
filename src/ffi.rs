@@ -11,6 +11,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use crate::audio::TrackInfo;
+use crate::batch::Batch;
 use crate::edit::TrackEdit;
 use crate::hashab::LIBGPOD_RND;
 use crate::itunesdb::{mac_to_unix, Track};
@@ -201,6 +202,53 @@ pub unsafe extern "C" fn ipodkit_verify(ipod: *const Ipod, cbk_ok: *mut bool, it
         let v = handle(ipod, "ipod")?.verify_hashab()?;
         put(cbk_ok, v.cbk_ok);
         put(itunesdb_ok, v.itunesdb_ok);
+        Ok(())
+    })
+}
+
+// ---------------------------------------------------------------- lotes
+
+/// Abre un lote: copia la base a una carpeta temporal para hacer muchas operaciones y
+/// escribirlas en el iPod de una vez. Ver `ipodkit_batch_ipod`.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_batch_begin(ipod: *const Ipod, out: *mut *mut Batch) -> c_int {
+    guard(|| {
+        if out.is_null() {
+            return Err(Fail::Arg("out es NULL".into()));
+        }
+        let b = handle(ipod, "ipod")?.batch()?;
+        out.write(Box::into_raw(Box::new(b)));
+        Ok(())
+    })
+}
+
+/// El iPod de trabajo del lote: se usa con las funciones normales. Vale hasta cerrar el lote
+/// y no se cierra con `ipodkit_close`.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_batch_ipod(batch: *const Batch) -> *const Ipod {
+    batch.as_ref().map_or(ptr::null(), |b| &**b as *const Ipod)
+}
+
+/// Escribe en el iPod los cambios del lote y lo cierra (también si falla).
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_batch_commit(batch: *mut Batch) -> c_int {
+    guard(|| {
+        if batch.is_null() {
+            return Err(Fail::Arg("batch es NULL".into()));
+        }
+        Box::from_raw(batch).commit()?;
+        Ok(())
+    })
+}
+
+/// Descarta el lote (el iPod queda como estaba y se borra el audio copiado) y lo cierra.
+/// Admite NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_batch_abort(batch: *mut Batch) -> c_int {
+    guard(|| {
+        if !batch.is_null() {
+            Box::from_raw(batch).abort()?;
+        }
         Ok(())
     })
 }

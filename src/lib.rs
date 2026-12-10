@@ -9,6 +9,7 @@
 pub mod add;
 pub mod artwork;
 pub mod audio;
+pub mod batch;
 pub mod cbk;
 pub mod device;
 pub mod hashab;

@@ -393,7 +393,7 @@ impl Ipod {
 
     /// Copia el audio a la carpeta Fxx con menos archivos, con un nombre aleatorio libre.
     fn copy_audio(&self, audio: &Path, ext: &str) -> Result<String> {
-        let music = self.control_dir().join("Music");
+        let music = self.music_dir();
         std::fs::create_dir_all(&music)?;
         let mut dirs: Vec<(usize, String)> = std::fs::read_dir(&music)?
             .filter_map(|e| e.ok())
@@ -419,6 +419,7 @@ impl Ipod {
             let dst = music.join(&dir).join(format!("{name}.{ext}"));
             if !dst.exists() {
                 std::fs::copy(audio, &dst)?;
+                self.note_added_audio(&dst);
                 return Ok(rel);
             }
         }

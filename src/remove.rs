@@ -110,12 +110,7 @@ impl Ipod {
 
         // --- audio (lo último: si algo falla antes, el archivo sigue ahí) ---
         if let Some(rel) = &location {
-            let path = self.control_dir().join("Music").join(rel);
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
+            self.delete_audio(&self.music_dir().join(rel))?;
         }
         Ok(out)
     }
