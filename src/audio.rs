@@ -2,6 +2,7 @@
 
 use crate::{Error, Result};
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
+use lofty::picture::PictureType;
 use lofty::tag::{Accessor, ItemKey};
 use std::path::Path;
 
@@ -26,6 +27,8 @@ pub struct TrackInfo {
     pub sample_rate: u32,
     pub channels: u8,
     pub kind: AudioKind,
+    /// Portada (JPEG/PNG tal cual). Por defecto, la incrustada en el archivo.
+    pub artwork: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -84,6 +87,12 @@ impl TrackInfo {
             info.track_count = tag.track_total().unwrap_or(0);
             info.disc_number = tag.disk().unwrap_or(0);
             info.disc_count = tag.disk_total().unwrap_or(0);
+            let pics = tag.pictures();
+            info.artwork = pics
+                .iter()
+                .find(|p| p.pic_type() == PictureType::CoverFront)
+                .or(pics.first())
+                .map(|p| p.data().to_vec());
         }
         if info.title.is_empty() {
             info.title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

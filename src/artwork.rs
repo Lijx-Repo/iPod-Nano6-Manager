@@ -1,0 +1,229 @@
+//! Carátulas: `iPod_Control/Artwork/ArtworkDB` + archivos `F<formato>_<n>.ithmb`.
+//!
+//! ```text
+//! mhfd                         cabecera (0x1C: siguiente id de imagen libre)
+//! ├─ mhsd 1 → mhli → mhii*     imágenes: id (0x10), dbid de canción (0x14), tamaño original + 1 (0x30)
+//! │                 └─ mhod 2 → mhni   una por formato: formato (0x10), offset en el .ithmb (0x14),
+//! │                                    tamaño (0x18), alto (0x20), ancho (0x22) + mhod 3 con el archivo
+//! ├─ mhsd 2 → mhla             (álbumes de fotos; vacío en un nano de música)
+//! └─ mhsd 3 → mhlf → mhif*     formatos: id (0x10), bytes por imagen (0x14)
+//! ```
+//! Las imágenes se guardan en RGB565 little-endian, una tras otra en cada `.ithmb`.
+
+use crate::tree::{Body, Chunk};
+use crate::{fmt_err, Error, Result};
+use image::imageops::FilterType;
+use image::RgbImage;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Un formato de imagen del iPod.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Format {
+    pub id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub image_size: u32,
+    /// Nombre del .ithmb tal como figura en ArtworkDB (p. ej. `F1073_1.ithmb`).
+    pub file: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArtworkDb {
+    pub header: Vec<u8>,
+    pub datasets: Vec<Chunk>,
+}
+
+fn u32_at(b: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
+}
+fn u16_at(b: &[u8], off: usize) -> u16 {
+    u16::from_le_bytes(b[off..off + 2].try_into().unwrap())
+}
+
+/// Datos del mhni contenido en un mhod de tipo 2 (el mhni va en los datos del mhod).
+fn mhni_of(m: &Chunk) -> Option<&[u8]> {
+    match &m.body {
+        Body::Leaf(d) if m.header_u32(12) == Some(2) && d.len() >= 0x2C && &d[..4] == b"mhni" => Some(d),
+        _ => None,
+    }
+}
+
+/// Nombre de archivo del mhod 3 que va dentro del mhni (`:F1073_1.ithmb`).
+fn mhni_file(d: &[u8]) -> Option<String> {
+    let hlen = u32_at(d, 4) as usize;
+    let m = d.get(hlen..)?;
+    if m.len() < 36 || &m[..4] != b"mhod" || u32_at(m, 12) != 3 {
+        return None;
+    }
+    let len = u32_at(m, 24) as usize;
+    let enc = u32_at(m, 28);
+    let bytes = m.get(36..36 + len)?;
+    let s = if enc == 2 {
+        let u: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&u)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    Some(s.trim_start_matches(':').replace(':', "/"))
+}
+
+impl ArtworkDb {
+    pub fn parse(file: &[u8]) -> Result<Self> {
+        if file.len() < 12 || &file[..4] != b"mhfd" {
+            return fmt_err("ArtworkDB no empieza por 'mhfd'");
+        }
+        let hlen = u32_at(file, 4) as usize;
+        let total = u32_at(file, 8) as usize;
+        if total != file.len() || hlen > total {
+            return fmt_err("tamaño de ArtworkDB incoherente");
+        }
+        Ok(Self { header: file[..hlen].to_vec(), datasets: Chunk::parse_all(&file[hlen..])? })
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.header.clone();
+        for d in &self.datasets {
+            d.write(&mut out);
+        }
+        let n = self.datasets.len() as u32;
+        out[0x14..0x18].copy_from_slice(&n.to_le_bytes());
+        let total = out.len() as u32;
+        out[8..12].copy_from_slice(&total.to_le_bytes());
+        out
+    }
+
+    fn list(&self, kind: u32) -> Option<&[Chunk]> {
+        let sd = self.datasets.iter().find(|d| d.header_u32(12) == Some(kind))?;
+        Some(sd.children().first()?.children())
+    }
+
+    fn list_mut(&mut self, kind: u32) -> Option<&mut Vec<Chunk>> {
+        let sd = self.datasets.iter_mut().find(|d| d.header_u32(12) == Some(kind))?;
+        sd.children_mut()?.first_mut()?.children_mut()
+    }
+
+    /// Imágenes (mhii).
+    pub fn images(&self) -> &[Chunk] {
+        self.list(1).unwrap_or(&[])
+    }
+
+    pub fn next_id(&self) -> u32 {
+        u32_at(&self.header, 0x1C)
+    }
+
+    /// Formatos, con sus dimensiones y archivo tomados de una imagen existente.
+    pub fn formats(&self) -> Result<Vec<Format>> {
+        let sample = self.images().first().ok_or_else(|| Error::Format("ArtworkDB sin imágenes de referencia".into()))?;
+        let mut out = Vec::new();
+        for mhif in self.list(3).unwrap_or(&[]) {
+            let id = mhif.header_u32(0x10).unwrap_or(0);
+            let image_size = mhif.header_u32(0x14).unwrap_or(0);
+            let ni = sample
+                .children()
+                .iter()
+                .filter_map(mhni_of)
+                .find(|d| u32_at(d, 0x10) == id)
+                .ok_or_else(|| Error::Format(format!("formato {id} sin mhni de referencia")))?;
+            let (height, width) = (u16_at(ni, 0x20) as u32, u16_at(ni, 0x22) as u32);
+            if width * height * 2 != image_size {
+                return fmt_err(format!("formato {id}: {width}x{height} no cuadra con {image_size} bytes (¿no es RGB565?)"));
+            }
+            let file = mhni_file(ni).ok_or_else(|| Error::Format(format!("formato {id} sin nombre de archivo")))?;
+            out.push(Format { id, width, height, image_size, file });
+        }
+        Ok(out)
+    }
+
+    /// Añade una imagen para la canción `dbid`. `source` es la imagen original (JPEG/PNG).
+    /// Escribe los .ithmb en `artwork_dir` y devuelve el id de la imagen.
+    /// No guarda ArtworkDB: hay que llamar a `to_bytes` y escribirlo después.
+    pub fn add_image(&mut self, artwork_dir: &Path, dbid: u64, source: &[u8]) -> Result<u32> {
+        let img = image::load_from_memory(source).map_err(|e| Error::Format(format!("imagen no válida: {e}")))?;
+        let formats = self.formats()?;
+        let id = self.next_id();
+        let mut mhii = self.images().first().cloned().ok_or_else(|| Error::Format("sin imagen plantilla".into()))?;
+
+        // Escribir cada tamaño al final de su .ithmb.
+        let mut offsets = Vec::new();
+        for f in &formats {
+            let px = render_rgb565(&img, f.width, f.height);
+            let path = ithmb_path(artwork_dir, &f.file);
+            let offset = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if offset % f.image_size as u64 != 0 {
+                return fmt_err(format!("{} no tiene un tamaño múltiplo de {}", path.display(), f.image_size));
+            }
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+            file.write_all(&px)?;
+            offsets.push((f.id, offset as u32));
+        }
+
+        mhii.set_header_u32(0x10, id);
+        if mhii.header.len() >= 0x1C {
+            mhii.header[0x14..0x1C].copy_from_slice(&dbid.to_le_bytes());
+        }
+        mhii.set_header_u32(0x30, source.len() as u32 + 1);
+        for m in mhii.children_mut().into_iter().flatten() {
+            let fmt = mhni_of(m).map(|d| u32_at(d, 0x10));
+            if let (Some(fmt), Body::Leaf(d)) = (fmt, &mut m.body) {
+                if let Some((_, off)) = offsets.iter().find(|(f, _)| *f == fmt) {
+                    d[0x14..0x18].copy_from_slice(&off.to_le_bytes());
+                }
+            }
+        }
+        self.list_mut(1).ok_or_else(|| Error::Format("ArtworkDB sin lista de imágenes".into()))?.push(mhii);
+        self.header[0x1C..0x20].copy_from_slice(&(id + 1).to_le_bytes());
+        Ok(id)
+    }
+
+    /// Lee una imagen ya guardada (para comprobaciones): (ancho, alto, píxeles RGB565).
+    pub fn read_image(&self, artwork_dir: &Path, id: u32, format: u32) -> Result<(u32, u32, Vec<u8>)> {
+        let mhii = self
+            .images()
+            .iter()
+            .find(|m| m.header_u32(0x10) == Some(id))
+            .ok_or_else(|| Error::NotFound(format!("imagen {id}")))?;
+        let ni = mhii
+            .children()
+            .iter()
+            .filter_map(mhni_of)
+            .find(|d| u32_at(d, 0x10) == format)
+            .ok_or_else(|| Error::NotFound(format!("formato {format} de la imagen {id}")))?;
+        let (off, size) = (u32_at(ni, 0x14) as usize, u32_at(ni, 0x18) as usize);
+        let (h, w) = (u16_at(ni, 0x20) as u32, u16_at(ni, 0x22) as u32);
+        let file = std::fs::read(ithmb_path(artwork_dir, &mhni_file(ni).unwrap_or_default()))?;
+        let px = file.get(off..off + size).ok_or_else(|| Error::Format("imagen fuera del .ithmb".into()))?;
+        Ok((w, h, px.to_vec()))
+    }
+}
+
+fn ithmb_path(dir: &Path, file: &str) -> PathBuf {
+    dir.join(file)
+}
+
+/// Escala la imagen para llenar `w`×`h` (recortando el centro si no es cuadrada)
+/// y la convierte a RGB565 little-endian.
+pub fn render_rgb565(img: &image::DynamicImage, w: u32, h: u32) -> Vec<u8> {
+    let rgb: RgbImage = if img.width() == w && img.height() == h {
+        img.to_rgb8()
+    } else {
+        img.resize_to_fill(w, h, FilterType::Lanczos3).to_rgb8()
+    };
+    let mut out = Vec::with_capacity((w * h * 2) as usize);
+    for p in rgb.pixels() {
+        let [r, g, b] = p.0;
+        let v: u16 = ((r as u16 >> 3) << 11) | ((g as u16 >> 2) << 5) | (b as u16 >> 3);
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+/// Convierte RGB565 little-endian a una imagen RGB (para comprobaciones o vistas previas).
+pub fn rgb565_to_image(w: u32, h: u32, px: &[u8]) -> RgbImage {
+    RgbImage::from_fn(w, h, |x, y| {
+        let i = ((y * w + x) * 2) as usize;
+        let v = u16::from_le_bytes([px[i], px[i + 1]]);
+        let (r, g, b) = (v >> 11, (v >> 5) & 63, v & 31);
+        image::Rgb([(r * 255 / 31) as u8, (g * 255 / 63) as u8, (b * 255 / 31) as u8])
+    })
+}

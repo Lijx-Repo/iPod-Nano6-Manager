@@ -1,5 +1,5 @@
 //! Añade canciones MP3 a un iPod (o a una copia de su base de datos).
-//! Uso: ipodkit-add [--dispositivo] [--titulo <texto>] <raíz del iPod> <archivo.mp3>...
+//! Uso: ipodkit-add [--dispositivo] [--titulo <texto>] [--portada <imagen>] <raíz del iPod> <archivo.mp3>...
 //!
 //! Por seguridad, si la raíz es una unidad (p. ej. `F:\`) hay que indicar `--dispositivo`.
 
@@ -21,6 +21,16 @@ fn main() {
         title = Some(args.remove(i + 1));
         args.remove(i);
     }
+    // --portada <imagen>: usa esta imagen (JPEG/PNG) en vez de la incrustada en el MP3.
+    let mut cover = None;
+    if let Some(i) = args.iter().position(|a| a == "--portada") {
+        if i + 1 >= args.len() {
+            eprintln!("--portada necesita una imagen");
+            std::process::exit(2);
+        }
+        cover = Some(args.remove(i + 1));
+        args.remove(i);
+    }
     if args.len() < 2 {
         eprintln!("uso: ipodkit-add [--dispositivo] <raíz del iPod> <archivo.mp3>...");
         std::process::exit(2);
@@ -36,6 +46,12 @@ fn main() {
             let mut info = TrackInfo::from_file(Path::new(f))?;
             if let Some(t) = &title {
                 info.title = t.clone();
+            }
+            if let Some(c) = &cover {
+                info.artwork = Some(std::fs::read(c)?);
+            }
+            if info.artwork.is_none() {
+                println!("(sin portada: el archivo no lleva imagen incrustada)");
             }
             let added = ipod.add_track(Path::new(f), &info, &hashab::LIBGPOD_RND)?;
             println!(

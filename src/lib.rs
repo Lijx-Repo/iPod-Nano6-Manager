@@ -7,6 +7,7 @@
 //! - Firmas hashAB de `Locations.itdb.cbk` y de la cabecera de iTunesCDB (verificación)
 
 pub mod add;
+pub mod artwork;
 pub mod audio;
 pub mod cbk;
 pub mod device;

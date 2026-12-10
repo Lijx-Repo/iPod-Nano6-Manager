@@ -33,8 +33,9 @@ pub enum Body {
     List(Vec<Chunk>),
 }
 
-const LISTS: [&[u8; 4]; 4] = [b"mhlt", b"mhlp", b"mhla", b"mhli"];
-const CONTAINERS: [&[u8; 4]; 7] = [b"mhbd", b"mhsd", b"mhit", b"mhyp", b"mhip", b"mhia", b"mhii"];
+// También sirve para ArtworkDB (mhfd → mhsd → mhli/mhla/mhlf → mhii/mhif).
+const LISTS: [&[u8; 4]; 5] = [b"mhlt", b"mhlp", b"mhla", b"mhli", b"mhlf"];
+const CONTAINERS: [&[u8; 4]; 9] = [b"mhbd", b"mhfd", b"mhsd", b"mhit", b"mhyp", b"mhip", b"mhia", b"mhii", b"mhif"];
 
 fn is_list(tag: &[u8; 4]) -> bool {
     LISTS.contains(&tag)
@@ -137,7 +138,7 @@ impl Chunk {
     fn child_counts(tag: &[u8; 4], children: &[Chunk]) -> Vec<(usize, u32)> {
         let count = |t: &[u8; 4]| children.iter().filter(|x| &x.tag == t).count() as u32;
         match tag {
-            b"mhbd" => vec![(0x14, count(b"mhsd"))],
+            b"mhbd" | b"mhfd" => vec![(0x14, count(b"mhsd"))],
             b"mhit" | b"mhip" | b"mhia" | b"mhii" => vec![(0x0C, count(b"mhod"))],
             b"mhyp" => vec![(0x0C, count(b"mhod")), (0x10, count(b"mhip"))],
             _ => vec![],

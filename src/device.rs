@@ -51,6 +51,9 @@ impl Ipod {
     pub fn itunes_dir(&self) -> PathBuf {
         self.control_dir().join("iTunes")
     }
+    pub fn artwork_dir(&self) -> PathBuf {
+        self.control_dir().join("Artwork")
+    }
     pub fn itlp_dir(&self) -> PathBuf {
         self.itunes_dir().join("iTunes Library.itlp")
     }
@@ -123,8 +126,8 @@ impl Ipod {
     /// Copia la base de datos de este iPod a `dst` (carpeta nueva o vacía) y la reescribe allí:
     /// regenera iTunesCDB (comprimida y firmada) y `Locations.itdb.cbk`.
     ///
-    /// Copia `iPod_Control/iTunes` y `iPod_Control/Device/SysInfoExtended`; los archivos de
-    /// música no se copian. **Nunca escribe en el origen.**
+    /// Copia `iPod_Control/iTunes`, `iPod_Control/Artwork` y `Device/SysInfoExtended`;
+    /// los archivos de música no se copian. **Nunca escribe en el origen.**
     pub fn rewrite_copy(&self, dst: &Path, rnd: &[u8; 23]) -> Result<Ipod> {
         if dst.exists() && std::fs::read_dir(dst)?.next().is_some() {
             return Err(Error::Format(format!("{} ya existe y no está vacía", dst.display())));
@@ -132,6 +135,9 @@ impl Ipod {
         let uuid = self.hashab_uuid()?;
 
         copy_dir(&self.itunes_dir(), &dst.join("iPod_Control").join("iTunes"))?;
+        if self.artwork_dir().is_dir() {
+            copy_dir(&self.artwork_dir(), &dst.join("iPod_Control").join("Artwork"))?;
+        }
         let dev = dst.join("iPod_Control").join("Device");
         std::fs::create_dir_all(&dev)?;
         std::fs::copy(self.control_dir().join("Device").join("SysInfoExtended"), dev.join("SysInfoExtended"))?;

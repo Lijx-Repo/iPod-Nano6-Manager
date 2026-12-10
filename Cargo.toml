@@ -15,6 +15,7 @@ path = "src/bin/ipodkit-info.rs"
 [dependencies]
 flate2 = "1"
 getrandom = "0.2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 lofty = "0.22"
 plist = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }

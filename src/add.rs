@@ -190,6 +190,17 @@ impl Ipod {
         };
         let template_pid = hu64(&template, 0x70) as i64;
 
+        // --- carátula (si hay imagen y el iPod tiene ArtworkDB) ---
+        let artdb_path = self.artwork_dir().join("ArtworkDB");
+        let mut artwork: Option<(crate::artwork::ArtworkDb, u32, u32)> = None; // (db, id, tamaño original)
+        if let Some(src) = info.artwork.as_deref() {
+            if artdb_path.exists() {
+                let mut art = crate::artwork::ArtworkDb::parse(&std::fs::read(&artdb_path)?)?;
+                let id = art.add_image(&self.artwork_dir(), track_pid, src)?;
+                artwork = Some((art, id, src.len() as u32));
+            }
+        }
+
         // --- archivo de audio ---
         let location = self.copy_audio(audio, info.kind.extension())?;
         let ipod_path = format!(":iPod_Control:Music:{}", location.replace('/', ":"));
@@ -295,6 +306,12 @@ impl Ipod {
         set_u8(&mut t, 0x1F, 0); // valoración
         set_u16(&mut t, 0x7C, 0); // número de carátulas
         set_u8(&mut t, 0xA4, 2); // sin carátula
+        if let Some((_, art_id, src_len)) = &artwork {
+            set_u16(&mut t, 0x7C, 1);
+            set_u32(&mut t, 0x80, *src_len);
+            set_u8(&mut t, 0xA4, 1);
+            set_u32(&mut t, 0x160, *art_id);
+        }
         set_u64(&mut t, 0x70, track_pid);
         set_u64(&mut t, 0xA8, track_pid);
         set_u64(&mut t, 0xBC, sample_count);
@@ -347,8 +364,12 @@ impl Ipod {
             album_is_new,
             artist_pid: artist_ref.map(|a| a.1 as i64).unwrap_or(0),
             artist_is_new,
+            artwork_id: artwork.as_ref().map(|a| a.1 as i64),
         };
         self.add_track_sqlite(info, &ids, &location, size as i64, now)?;
+        if let Some((art, _, _)) = &artwork {
+            std::fs::write(&artdb_path, art.to_bytes())?;
+        }
 
         // --- escribir iTunesCDB y firmas ---
         std::fs::write(&db_path, db.to_file(Some(HashAbKey { uuid: &uuid, rnd }))?)?;
@@ -546,6 +567,12 @@ impl Ipod {
             "INSERT INTO item_to_container (item_pid, container_pid, physical_order) VALUES (?, ?, ?)",
             params![ids.track_pid, master, pos],
         )?;
+        if let Some(art) = ids.artwork_id {
+            tx.execute(
+                "UPDATE item SET artwork_status = 1, artwork_cache_id = ? WHERE pid = ?",
+                params![art, ids.track_pid],
+            )?;
+        }
         tx.execute("UPDATE track_size_calc SET size = size + ? WHERE kind = 'audio'", [size])?;
         tx.commit()?;
         Ok(())
@@ -559,6 +586,7 @@ struct SqlIds {
     album_is_new: bool,
     artist_pid: i64,
     artist_is_new: bool,
+    artwork_id: Option<i64>,
 }
 
 /// Entidad con orden propio: tabla, columna de nombre, de clave de orden, de orden,
