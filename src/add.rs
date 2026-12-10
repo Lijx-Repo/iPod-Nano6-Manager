@@ -1,0 +1,700 @@
+//! Añadir canciones a un iPod nano 6G (iTunesCDB + bases SQLite + archivo de audio).
+//!
+//! Las dos bases se mantienen coherentes: el `dbid` del mhit es el `pid` de `item`.
+//! Lo que no sabemos interpretar se copia de una canción existente del mismo tipo
+//! (plantilla), con sus estadísticas, carátula y datos gapless reiniciados.
+
+use crate::audio::TrackInfo;
+use crate::tree::{Body, Chunk};
+use crate::writer::{DbFile, HashAbKey};
+use crate::{cbk, fmt_err, Error, Ipod, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAC_EPOCH: i64 = 2_082_844_800; // 1904 → 1970
+const CF_EPOCH: i64 = 978_307_200; // 1970 → 2001
+const LOCATION_TYPE_FILE: i64 = 0x4649_4C45; // 'FILE'
+
+#[derive(Debug, Clone)]
+pub struct AddedTrack {
+    pub id: u32,
+    pub pid: i64,
+    /// Ruta relativa a `iPod_Control/Music`, p. ej. `F03/QWER.mp3`.
+    pub location: String,
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+fn random_u64() -> u64 {
+    let mut b = [0u8; 8];
+    getrandom::getrandom(&mut b).expect("generador aleatorio del sistema");
+    u64::from_le_bytes(b)
+}
+
+/// Clave de ordenación sencilla. iTunes usa una ordenación propia; para las
+/// entradas existentes se respeta su orden y sólo se decide dónde va la nueva.
+fn sort_key(s: &str) -> String {
+    s.to_lowercase()
+}
+
+// ---------- utilidades del árbol ----------
+
+fn hu32(c: &Chunk, off: usize) -> u32 {
+    c.header_u32(off).unwrap_or(0)
+}
+fn hu64(c: &Chunk, off: usize) -> u64 {
+    c.header.get(off..off + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).unwrap_or(0)
+}
+fn set_u8(c: &mut Chunk, off: usize, v: u8) {
+    if off < c.header.len() {
+        c.header[off] = v;
+    }
+}
+fn set_u16(c: &mut Chunk, off: usize, v: u16) {
+    if off + 2 <= c.header.len() {
+        c.header[off..off + 2].copy_from_slice(&v.to_le_bytes());
+    }
+}
+fn set_u32(c: &mut Chunk, off: usize, v: u32) {
+    c.set_header_u32(off, v);
+}
+fn set_u64(c: &mut Chunk, off: usize, v: u64) {
+    if off + 8 <= c.header.len() {
+        c.header[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    }
+}
+
+fn mhod_type(c: &Chunk) -> u32 {
+    hu32(c, 12)
+}
+
+/// mhod de texto (UTF-16LE), con la misma subcabecera que escribe iTunes.
+fn mhod_string(kind: u32, s: &str) -> Chunk {
+    let utf16: Vec<u8> = s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let mut header = vec![0u8; 24];
+    header[..4].copy_from_slice(b"mhod");
+    header[4..8].copy_from_slice(&24u32.to_le_bytes());
+    header[12..16].copy_from_slice(&kind.to_le_bytes());
+    let mut data = Vec::with_capacity(16 + utf16.len());
+    data.extend_from_slice(&1u32.to_le_bytes()); // codificación: UTF-16
+    data.extend_from_slice(&(utf16.len() as u32).to_le_bytes());
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes());
+    data.extend_from_slice(&utf16);
+    Chunk { tag: *b"mhod", header, body: Body::Leaf(data) }
+}
+
+fn mhod_text(c: &Chunk) -> Option<String> {
+    let Body::Leaf(d) = &c.body else { return None };
+    if d.len() < 16 {
+        return None;
+    }
+    let len = u32::from_le_bytes(d[4..8].try_into().unwrap()) as usize;
+    let bytes = d.get(16..16 + len)?;
+    if u32::from_le_bytes(d[0..4].try_into().unwrap()) == 2 {
+        return Some(String::from_utf8_lossy(bytes).into_owned());
+    }
+    let u: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    Some(String::from_utf16_lossy(&u))
+}
+
+fn child_text(c: &Chunk, kind: u32) -> Option<String> {
+    c.children().iter().find(|m| &m.tag == b"mhod" && mhod_type(m) == kind).and_then(mhod_text)
+}
+
+/// Lista (mhlt/mhlp/…) del primer mhsd del tipo dado.
+fn dataset_list(db: &mut DbFile, kind: u32) -> Option<&mut Vec<Chunk>> {
+    let sd = db.datasets.iter_mut().find(|d| hu32(d, 12) == kind)?;
+    let list = sd.children_mut()?.first_mut()?;
+    list.children_mut()
+}
+
+// ---------- alta ----------
+
+impl Ipod {
+    /// Añade una canción a este iPod (o copia de iPod): copia el audio a
+    /// `iPod_Control/Music/Fxx/` y actualiza iTunesCDB, las bases SQLite y las firmas.
+    pub fn add_track(&self, audio: &Path, info: &TrackInfo, rnd: &[u8; 23]) -> Result<AddedTrack> {
+        let uuid = self.hashab_uuid()?;
+        let db_path = self.itunesdb_path()?;
+        let mut db = DbFile::parse(&std::fs::read(&db_path)?)?;
+        let size = std::fs::metadata(audio)?.len();
+        if size > u32::MAX as u64 {
+            return fmt_err("archivo demasiado grande");
+        }
+        let now = now_unix();
+
+        // --- identificadores ---
+        let mut max_id = 0u32;
+        let mut pids_used = std::collections::HashSet::new();
+        let mut max_mhip_pos = 0u32;
+        for sd in &db.datasets {
+            for list in sd.children() {
+                for it in list.children() {
+                    match &it.tag {
+                        b"mhit" => {
+                            max_id = max_id.max(hu32(it, 0x10)).max(hu32(it, 0x1F4));
+                            pids_used.insert(hu64(it, 0x70));
+                        }
+                        b"mhia" | b"mhii" => {
+                            max_id = max_id.max(hu32(it, 0x10));
+                            pids_used.insert(hu64(it, 0x14));
+                        }
+                        b"mhyp" => {
+                            for ip in it.children().iter().filter(|c| &c.tag == b"mhip") {
+                                max_id = max_id.max(hu32(ip, 0x14));
+                                for m in ip.children() {
+                                    if mhod_type(m) == 100 {
+                                        if let Body::Leaf(d) = &m.body {
+                                            max_mhip_pos = max_mhip_pos.max(u32::from_le_bytes(d[0..4].try_into().unwrap()));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let mut next_id = max_id + 1;
+        let mut new_id = || {
+            let v = next_id;
+            next_id += 1;
+            v
+        };
+        let new_pid = |used: &mut std::collections::HashSet<u64>| loop {
+            let v = random_u64() & 0x7FFF_FFFF_FFFF_FFFF; // positivo en SQLite
+            if v != 0 && used.insert(v) {
+                return v;
+            }
+        };
+
+        let track_id = new_id();
+        let track_id2 = new_id(); // campo 0x1F4 (en iTunes: id + 1)
+        let track_pid = new_pid(&mut pids_used);
+
+        // --- plantilla: canción del mismo tipo, preferiblemente sin reproducir ---
+        let marker = info.kind.marker();
+        let template = {
+            let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no hay lista de canciones".into()))?;
+            let same: Vec<&Chunk> = tracks.iter().filter(|t| hu32(t, 0x18) == marker).collect();
+            same.iter()
+                .find(|t| hu32(t, 0x50) == 0)
+                .or(same.first())
+                .map(|c| (*c).clone())
+                .ok_or_else(|| Error::Format("no hay ninguna canción de ese tipo que sirva de plantilla".into()))?
+        };
+        let template_pid = hu64(&template, 0x70) as i64;
+
+        // --- archivo de audio ---
+        let location = self.copy_audio(audio, info.kind.extension())?;
+        let ipod_path = format!(":iPod_Control:Music:{}", location.replace('/', ":"));
+
+        // --- álbum (mhia) y artista del álbum (mhii) ---
+        let album_name = info.album.clone().unwrap_or_default();
+        let album_artist = info.effective_album_artist().unwrap_or("").to_owned();
+
+        let mut album_ref: Option<(u32, u64)> = None;
+        let mut artist_ref: Option<(u32, u64)> = None;
+        if let Some(albums) = dataset_list(&mut db, 4) {
+            album_ref = albums
+                .iter()
+                .find(|a| child_text(a, 200).as_deref() == Some(album_name.as_str()) && child_text(a, 201).as_deref() == Some(album_artist.as_str()))
+                .map(|a| (hu32(a, 0x10), hu64(a, 0x14)));
+        }
+        if let Some(artists) = dataset_list(&mut db, 8) {
+            artist_ref = artists
+                .iter()
+                .find(|a| child_text(a, 300).as_deref() == Some(album_artist.as_str()))
+                .map(|a| (hu32(a, 0x10), hu64(a, 0x14)));
+        }
+        let album_is_new = album_ref.is_none() && !album_name.is_empty();
+        let artist_is_new = artist_ref.is_none() && !album_artist.is_empty();
+        if album_is_new {
+            let (id, pid) = (new_id(), new_pid(&mut pids_used));
+            let albums = dataset_list(&mut db, 4).ok_or_else(|| Error::Format("no hay lista de álbumes".into()))?;
+            let mut a = albums.first().cloned().ok_or_else(|| Error::Format("no hay álbum plantilla".into()))?;
+            set_u32(&mut a, 0x10, id);
+            set_u64(&mut a, 0x14, pid);
+            set_u64(&mut a, 0x20, track_pid);
+            a.body = Body::Children(vec![
+                mhod_string(200, &album_name),
+                mhod_string(201, &album_artist),
+                mhod_string(202, &album_artist),
+            ]);
+            albums.push(a);
+            album_ref = Some((id, pid));
+        }
+        if artist_is_new {
+            let (id, pid) = (new_id(), new_pid(&mut pids_used));
+            let artists = dataset_list(&mut db, 8).ok_or_else(|| Error::Format("no hay lista de artistas".into()))?;
+            let mut a = artists.first().cloned().ok_or_else(|| Error::Format("no hay artista plantilla".into()))?;
+            set_u32(&mut a, 0x10, id);
+            set_u64(&mut a, 0x14, pid);
+            a.body = Body::Children(vec![mhod_string(300, &album_artist), mhod_string(301, &album_artist)]);
+            artists.push(a);
+            artist_ref = Some((id, pid));
+        }
+
+        // --- mhit ---
+        let mut t = template.clone();
+        let mac_now = (now + MAC_EPOCH) as u32;
+        let sample_count = info.duration_ms as u64 * info.sample_rate as u64 / 1000;
+        for (off, v) in [
+            (0x10, track_id),
+            (0x14, 1),
+            (0x18, marker),
+            (0x20, mac_now),
+            (0x24, size as u32),
+            (0x28, info.duration_ms),
+            (0x2C, info.track_number),
+            (0x30, info.track_count),
+            (0x34, info.year),
+            (0x38, info.bitrate_kbps),
+            (0x3C, info.sample_rate << 16),
+            (0x40, 0),
+            (0x44, 0),
+            (0x48, 0),
+            (0x4C, 0), // soundcheck
+            (0x50, 0), // reproducciones
+            (0x54, 0),
+            (0x58, 0), // última reproducción
+            (0x5C, info.disc_number),
+            (0x60, info.disc_count),
+            (0x64, 0),
+            (0x68, mac_now), // fecha de alta
+            (0x6C, 0),
+            (0x78, 0), // marcado / valoración de app / BPM
+            (0x80, 0), // tamaño de carátula
+            (0x88, (info.sample_rate as f32).to_bits()),
+            (0x8C, 0),
+            (0x98, 0),
+            (0x9C, 0), // saltos
+            (0xA0, 0), // último salto
+            (0xB8, 0), // gapless: retardo del codificador
+            (0xC4, 0),
+            (0xC8, 0), // gapless: relleno final
+            (0xCC, 0),
+            (0xD0, 1), // tipo de medio: audio
+            (0xF8, 0),
+            (0x100, 0),
+            (0x104, 0),
+            (0x120, album_ref.map(|a| a.0).unwrap_or(0)),
+            (0x12C, size as u32),
+            (0x160, 0), // id de carátula
+            (0x1E0, artist_ref.map(|a| a.0).unwrap_or(0)),
+            (0x1F4, track_id2),
+        ] {
+            set_u32(&mut t, off, v);
+        }
+        set_u8(&mut t, 0x1E, 0); // recopilatorio
+        set_u8(&mut t, 0x1F, 0); // valoración
+        set_u16(&mut t, 0x7C, 0); // número de carátulas
+        set_u8(&mut t, 0xA4, 2); // sin carátula
+        set_u64(&mut t, 0x70, track_pid);
+        set_u64(&mut t, 0xA8, track_pid);
+        set_u64(&mut t, 0xBC, sample_count);
+
+        let filetype_mhod = template.children().iter().find(|m| mhod_type(m) == 6).cloned();
+        let mut mhods = vec![mhod_string(1, &info.title), mhod_string(2, &ipod_path)];
+        let opt = |k: u32, v: &Option<String>, out: &mut Vec<Chunk>| {
+            if let Some(s) = v.as_deref().filter(|s| !s.is_empty()) {
+                out.push(mhod_string(k, s));
+            }
+        };
+        opt(3, &info.album, &mut mhods);
+        opt(4, &info.artist, &mut mhods);
+        opt(5, &info.genre, &mut mhods);
+        mhods.extend(filetype_mhod);
+        opt(8, &info.comment, &mut mhods);
+        opt(12, &info.composer, &mut mhods);
+        opt(22, &info.effective_album_artist().map(str::to_owned), &mut mhods);
+        t.body = Body::Children(mhods);
+        dataset_list(&mut db, 1).unwrap().push(t);
+
+        // --- elemento en la lista principal (mhsd 2 y 3) ---
+        let mhip_id = new_id();
+        for kind in [2, 3] {
+            let Some(lists) = dataset_list(&mut db, kind) else { continue };
+            let Some(master) = lists.iter_mut().find(|p| p.header.get(0x14) == Some(&1)) else { continue };
+            let Some(mut ip) = master.children().iter().find(|c| &c.tag == b"mhip").cloned() else {
+                continue;
+            };
+            set_u32(&mut ip, 0x14, mhip_id);
+            set_u32(&mut ip, 0x18, track_id);
+            set_u32(&mut ip, 0x1C, mac_now);
+            set_u64(&mut ip, 0x2C, track_pid);
+            set_u64(&mut ip, 0x3C, random_u64());
+            if let Some(ch) = ip.children_mut() {
+                for m in ch.iter_mut().filter(|m| mhod_type(m) == 100) {
+                    if let Body::Leaf(d) = &mut m.body {
+                        d[0..4].copy_from_slice(&(max_mhip_pos + 1).to_le_bytes());
+                    }
+                }
+            }
+            master.children_mut().unwrap().push(ip);
+        }
+
+        // --- bases SQLite ---
+        let ids = SqlIds {
+            track_pid: track_pid as i64,
+            template_pid,
+            album_pid: album_ref.map(|a| a.1 as i64).unwrap_or(0),
+            album_is_new,
+            artist_pid: artist_ref.map(|a| a.1 as i64).unwrap_or(0),
+            artist_is_new,
+        };
+        self.add_track_sqlite(info, &ids, &location, size as i64, now)?;
+
+        // --- escribir iTunesCDB y firmas ---
+        std::fs::write(&db_path, db.to_file(Some(HashAbKey { uuid: &uuid, rnd }))?)?;
+        let itlp = self.itlp_dir();
+        let loc = std::fs::read(itlp.join("Locations.itdb"))?;
+        std::fs::write(itlp.join("Locations.itdb.cbk"), cbk::build_hashab(&loc, &uuid, rnd))?;
+
+        Ok(AddedTrack { id: track_id, pid: track_pid as i64, location })
+    }
+
+    /// Copia el audio a la carpeta Fxx con menos archivos, con un nombre aleatorio libre.
+    fn copy_audio(&self, audio: &Path, ext: &str) -> Result<String> {
+        let music = self.control_dir().join("Music");
+        std::fs::create_dir_all(&music)?;
+        let mut dirs: Vec<(usize, String)> = std::fs::read_dir(&music)?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_dir())
+            .map(|e| {
+                let n = std::fs::read_dir(e.path()).map(|r| r.count()).unwrap_or(0);
+                (n, e.file_name().to_string_lossy().into_owned())
+            })
+            .filter(|(_, name)| name.len() == 3 && name.starts_with('F'))
+            .collect();
+        dirs.sort();
+        let dir = match dirs.first() {
+            Some((_, d)) => d.clone(),
+            None => {
+                std::fs::create_dir_all(music.join("F00"))?;
+                "F00".into()
+            }
+        };
+        for _ in 0..1000 {
+            let r = random_u64();
+            let name: String = (0..4).map(|i| (b'A' + ((r >> (i * 8)) % 26) as u8) as char).collect();
+            let rel = format!("{dir}/{name}.{ext}");
+            let dst = music.join(&dir).join(format!("{name}.{ext}"));
+            if !dst.exists() {
+                std::fs::copy(audio, &dst)?;
+                return Ok(rel);
+            }
+        }
+        fmt_err("no se encontró un nombre de archivo libre")
+    }
+
+    fn add_track_sqlite(&self, info: &TrackInfo, ids: &SqlIds, location: &str, size: i64, now: i64) -> Result<()> {
+        let itlp = self.itlp_dir();
+        let cf_now = now - CF_EPOCH;
+
+        // Locations.itdb
+        let loc = Connection::open(itlp.join("Locations.itdb"))?;
+        let kind_id: i64 = loc
+            .query_row("SELECT kind_id FROM location WHERE item_pid = ?", [ids.template_pid], |r| r.get(0))
+            .optional()?
+            .unwrap_or(1);
+        loc.execute(
+            "INSERT INTO location (item_pid, sub_id, base_location_id, location_type, location, extension, kind_id, date_created, file_size)
+             VALUES (?, 0, 1, ?, ?, ?, ?, ?, ?)",
+            params![ids.track_pid, LOCATION_TYPE_FILE, location, info.kind.marker() as i64, kind_id, cf_now, size],
+        )?;
+        drop(loc);
+
+        // Dynamic.itdb
+        let dynamic = Connection::open(itlp.join("Dynamic.itdb"))?;
+        dynamic.execute("INSERT INTO item_stats (item_pid) VALUES (?)", [ids.track_pid])?;
+        drop(dynamic);
+
+        // Library.itdb
+        let mut lib = Connection::open(itlp.join("Library.itdb"))?;
+        let tx = lib.transaction()?;
+
+        let title_order = order_for_item_title(&tx, &info.title)?;
+
+        // Artista de la pista (track_artist)
+        let (track_artist_pid, artist_order) = match info.artist.as_deref().filter(|s| !s.is_empty()) {
+            None => (0, 0),
+            Some(name) => entity(&tx, &ENT_TRACK_ARTIST, name, |tx, pid, order| {
+                tx.execute(
+                    "INSERT INTO track_artist (pid, name, name_order, sort_name, has_songs, has_non_compilation_tracks, album_count)
+                     VALUES (?, ?, ?, ?, 1, 1, 1)",
+                    params![pid, name, order, name],
+                )?;
+                Ok(())
+            })?,
+        };
+
+        // Artista del álbum (artist): el pid lo fija el mhii.
+        let album_artist = info.effective_album_artist().unwrap_or("");
+        let album_artist_order = if album_artist.is_empty() {
+            0
+        } else if ids.artist_is_new {
+            let order = insert_position(&tx, &ENT_ARTIST, album_artist)?;
+            tx.execute(
+                "INSERT INTO artist (pid, kind, name, name_order, sort_name, has_songs) VALUES (?, 2, ?, ?, ?, 1)",
+                params![ids.artist_pid, album_artist, order, album_artist],
+            )?;
+            order
+        } else {
+            tx.query_row("SELECT name_order FROM artist WHERE pid = ?", [ids.artist_pid], |r| r.get(0))?
+        };
+
+        // Álbum: el pid lo fija el mhia.
+        let album = info.album.as_deref().unwrap_or("");
+        let album_order = if album.is_empty() {
+            0
+        } else if ids.album_is_new {
+            let order = insert_position(&tx, &ENT_ALBUM, album)?;
+            tx.execute(
+                "INSERT INTO album (pid, kind, artwork_item_pid, artist_pid, name, name_order, has_songs, sort_order, artist_order, sort_name, artist_count_calc, item_count)
+                 VALUES (?, 2, ?, ?, ?, ?, 1, ?, ?, ?, 1, 1)",
+                params![ids.album_pid, ids.track_pid, ids.artist_pid, album, order, order, album_artist_order, album],
+            )?;
+            order
+        } else {
+            tx.execute("UPDATE album SET item_count = item_count + 1 WHERE pid = ?", [ids.album_pid])?;
+            tx.query_row("SELECT name_order FROM album WHERE pid = ?", [ids.album_pid], |r| r.get(0))?
+        };
+
+        // Compositor
+        let (composer_pid, composer_order) = match info.composer.as_deref().filter(|s| !s.is_empty()) {
+            None => (0, 0),
+            Some(name) => entity(&tx, &ENT_COMPOSER, name, |tx, pid, order| {
+                tx.execute(
+                    "INSERT INTO composer (pid, name, name_order, sort_name, has_music) VALUES (?, ?, ?, ?, 1)",
+                    params![pid, name, order, name],
+                )?;
+                Ok(())
+            })?,
+        };
+
+        // Género (genre_map.genre_order es la posición; item.genre_order = posición × 100)
+        let (genre_id, genre_order) = match info.genre.as_deref().filter(|s| !s.is_empty()) {
+            None => (0, 0),
+            Some(g) => genre(&tx, g)?,
+        };
+
+        let physical_order: i64 = tx.query_row("SELECT COALESCE(MAX(physical_order), -1) + 1 FROM item", [], |r| r.get(0))?;
+        tx.execute(
+            "INSERT INTO item (pid, media_kind, is_song, date_modified, year, is_compilation, total_time_ms,
+                track_number, track_count, disc_number, disc_count, genre_id, category_id, album_pid, artist_pid, composer_pid,
+                title, artist, album, album_artist, composer, sort_title, sort_artist, sort_album, sort_album_artist, sort_composer,
+                title_order, artist_order, album_order, genre_order, composer_order, album_artist_order, series_name_order,
+                comment, track_artist_pid, physical_order)
+             VALUES (?, 1, 1, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, ?, ?, ?)",
+            params![
+                ids.track_pid,
+                cf_now,
+                info.year,
+                info.duration_ms as f64,
+                info.track_number,
+                info.track_count,
+                info.disc_number,
+                info.disc_count,
+                genre_id,
+                ids.album_pid,
+                ids.artist_pid,
+                composer_pid,
+                info.title,
+                info.artist,
+                info.album,
+                info.effective_album_artist(),
+                info.composer,
+                info.title,
+                info.artist,
+                info.album,
+                info.effective_album_artist(),
+                info.composer,
+                title_order,
+                artist_order,
+                album_order,
+                genre_order * 100,
+                composer_order,
+                album_artist_order,
+                info.comment,
+                track_artist_pid,
+                physical_order,
+            ],
+        )?;
+
+        let sample_count = info.duration_ms as i64 * info.sample_rate as i64 / 1000;
+        tx.execute(
+            "INSERT INTO avformat_info (item_pid, sub_id, audio_format, bit_rate, channels, sample_rate, duration,
+                gapless_heuristic_info, gapless_encoding_delay, gapless_encoding_drain, gapless_last_frame_resynch,
+                analysis_inhibit_flags, audio_fingerprint, volume_normalization_energy)
+             VALUES (?, 0, ?, ?, 0, ?, ?, 0, 0, 0, 0, 0, 0, 0)",
+            params![ids.track_pid, info.kind.avformat(), info.bitrate_kbps, info.sample_rate as f64, sample_count],
+        )?;
+
+        let master: i64 = tx.query_row("SELECT primary_container_pid FROM db_info", [], |r| r.get(0))?;
+        let pos: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(physical_order), -1) + 1 FROM item_to_container WHERE container_pid = ?",
+            [master],
+            |r| r.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO item_to_container (item_pid, container_pid, physical_order) VALUES (?, ?, ?)",
+            params![ids.track_pid, master, pos],
+        )?;
+        tx.execute("UPDATE track_size_calc SET size = size + ? WHERE kind = 'audio'", [size])?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+struct SqlIds {
+    track_pid: i64,
+    template_pid: i64,
+    album_pid: i64,
+    album_is_new: bool,
+    artist_pid: i64,
+    artist_is_new: bool,
+}
+
+/// Entidad con orden propio: tabla, columna de nombre, de clave de orden, de orden,
+/// y la columna de `item` que lleva el mismo orden.
+struct Entity {
+    table: &'static str,
+    name_col: &'static str,
+    key_col: &'static str,
+    order_col: &'static str,
+    mirrors: &'static [(&'static str, &'static str)],
+}
+
+const ENT_TRACK_ARTIST: Entity = Entity {
+    table: "track_artist",
+    name_col: "name",
+    key_col: "sort_name",
+    order_col: "name_order",
+    mirrors: &[("item", "artist_order")],
+};
+const ENT_ARTIST: Entity = Entity {
+    table: "artist",
+    name_col: "name",
+    key_col: "sort_name",
+    order_col: "name_order",
+    mirrors: &[("item", "album_artist_order"), ("album", "artist_order")],
+};
+const ENT_ALBUM: Entity = Entity {
+    table: "album",
+    name_col: "name",
+    key_col: "sort_name",
+    order_col: "name_order",
+    mirrors: &[("item", "album_order"), ("album", "sort_order")],
+};
+const ENT_COMPOSER: Entity = Entity {
+    table: "composer",
+    name_col: "name",
+    key_col: "sort_name",
+    order_col: "name_order",
+    mirrors: &[("item", "composer_order")],
+};
+
+/// Busca la entidad por nombre o la crea (pid = máximo + 1). Devuelve (pid, orden).
+fn entity(
+    tx: &Connection,
+    e: &Entity,
+    name: &str,
+    insert: impl FnOnce(&Connection, i64, i64) -> rusqlite::Result<()>,
+) -> Result<(i64, i64)> {
+    let found: Option<(i64, i64)> = tx
+        .query_row(
+            &format!("SELECT pid, {} FROM {} WHERE {} = ?", e.order_col, e.table, e.name_col),
+            [name],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some(f) = found {
+        return Ok(f);
+    }
+    let order = insert_position(tx, e, name)?;
+    let pid: i64 = tx.query_row(&format!("SELECT COALESCE(MAX(pid), 0) + 1 FROM {}", e.table), [], |r| r.get(0))?;
+    insert(tx, pid, order)?;
+    Ok((pid, order))
+}
+
+/// Calcula el orden de una entidad nueva y desplaza +100 las que van detrás
+/// (en su tabla y en las columnas espejo), para no alterar el orden existente.
+fn insert_position(tx: &Connection, e: &Entity, key: &str) -> Result<i64> {
+    let mut rows: Vec<(String, i64)> = tx
+        .prepare(&format!(
+            "SELECT COALESCE({k}, {n}, ''), {o} FROM {t} WHERE {o} IS NOT NULL AND {o} > 0 ORDER BY {o}",
+            k = e.key_col,
+            n = e.name_col,
+            o = e.order_col,
+            t = e.table
+        ))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    rows.sort_by_key(|r| r.1);
+    let k = sort_key(key);
+    let pos = rows.iter().find(|(name, _)| sort_key(name) > k).map(|r| r.1);
+    match pos {
+        None => Ok(rows.last().map(|r| r.1).unwrap_or(0) + 100),
+        Some(p) => {
+            tx.execute(&format!("UPDATE {t} SET {o} = {o} + 100 WHERE {o} >= ?", t = e.table, o = e.order_col), [p])?;
+            for (t, c) in e.mirrors {
+                tx.execute(&format!("UPDATE {t} SET {c} = {c} + 100 WHERE {c} >= ?"), [p])?;
+            }
+            Ok(p)
+        }
+    }
+}
+
+/// Orden por título: reutiliza el de un título igual; si no, intercala y desplaza.
+fn order_for_item_title(tx: &Connection, title: &str) -> Result<i64> {
+    let rows: Vec<(String, i64)> = tx
+        .prepare("SELECT COALESCE(sort_title, title, ''), title_order FROM item WHERE title_order > 0 ORDER BY title_order")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let k = sort_key(title);
+    if let Some((_, o)) = rows.iter().find(|(n, _)| sort_key(n) == k) {
+        return Ok(*o);
+    }
+    match rows.iter().find(|(n, _)| sort_key(n) > k).map(|r| r.1) {
+        None => Ok(rows.last().map(|r| r.1).unwrap_or(0) + 100),
+        Some(p) => {
+            tx.execute("UPDATE item SET title_order = title_order + 100 WHERE title_order >= ?", [p])?;
+            Ok(p)
+        }
+    }
+}
+
+/// Busca o crea un género. Devuelve (id, posición).
+fn genre(tx: &Connection, name: &str) -> Result<(i64, i64)> {
+    if let Some(found) = tx
+        .query_row("SELECT id, genre_order FROM genre_map WHERE genre = ?", [name], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+    {
+        return Ok(found);
+    }
+    let rows: Vec<(String, i64)> = tx
+        .prepare("SELECT genre, genre_order FROM genre_map ORDER BY genre_order")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let k = sort_key(name);
+    let pos = match rows.iter().find(|(g, _)| sort_key(g) > k).map(|r| r.1) {
+        None => rows.last().map(|r| r.1).unwrap_or(0) + 1,
+        Some(p) => {
+            tx.execute("UPDATE genre_map SET genre_order = genre_order + 1 WHERE genre_order >= ?", [p])?;
+            tx.execute("UPDATE item SET genre_order = genre_order + 100 WHERE genre_order >= ?", [p * 100])?;
+            p
+        }
+    };
+    let id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM genre_map", [], |r| r.get(0))?;
+    tx.execute(
+        "INSERT INTO genre_map (id, genre, genre_order, has_music, artist_count_calc, album_count_calc) VALUES (?, ?, ?, 1, 1, 1)",
+        params![id, name, pos],
+    )?;
+    Ok((id, pos))
+}

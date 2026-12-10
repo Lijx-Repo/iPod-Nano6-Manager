@@ -6,6 +6,8 @@
 //! - `iPod_Control/iTunes/iTunes Library.itlp/*.itdb` (bases SQLite usadas desde el nano 5G)
 //! - Firmas hashAB de `Locations.itdb.cbk` y de la cabecera de iTunesCDB (verificación)
 
+pub mod add;
+pub mod audio;
 pub mod cbk;
 pub mod device;
 pub mod hashab;
