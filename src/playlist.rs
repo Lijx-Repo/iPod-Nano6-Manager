@@ -44,7 +44,7 @@ fn is_smart(p: &Chunk) -> bool {
 }
 
 /// Mayor id de objeto (mhit/mhia/mhii/mhip) y mayor posición de mhip, para numerar los nuevos.
-fn scan_ids(db: &DbFile) -> (u32, u32) {
+pub(crate) fn scan_ids(db: &DbFile) -> (u32, u32) {
     let (mut max_id, mut max_pos) = (0u32, 0u32);
     for sd in &db.datasets {
         for list in sd.children() {

@@ -4,7 +4,7 @@
 //! su artista de álbum (mhii / artist), su artista de pista, compositor y género,
 //! y su imagen de portada (compactando los .ithmb).
 
-use crate::add::{child_text, dataset_list, hu32, hu64};
+use crate::add::{child_text, dataset_list, hu32, hu64, set_u64};
 use crate::artwork::ArtworkDb;
 use crate::itunesdb::Track;
 use crate::writer::{DbFile, HashAbKey};
@@ -84,20 +84,7 @@ impl Ipod {
         }
 
         // --- álbum y artista de álbum sin uso ---
-        if album_id != 0 && !remaining.iter().any(|r| r.0 == album_id) {
-            if let Some(l) = dataset_list(&mut db, 4) {
-                let n = l.len();
-                l.retain(|a| hu32(a, 0x10) != album_id);
-                out.album_removed = l.len() < n;
-            }
-        }
-        if artist_id != 0 && !remaining.iter().any(|r| r.1 == artist_id) {
-            if let Some(l) = dataset_list(&mut db, 8) {
-                let n = l.len();
-                l.retain(|a| hu32(a, 0x10) != artist_id);
-                out.artist_removed = l.len() < n;
-            }
-        }
+        (out.album_removed, out.artist_removed) = drop_unused_album_artist(&mut db, album_id, artist_id, dbid);
 
         // --- portada ---
         let artdb_path = self.artwork_dir().join("ArtworkDB");
@@ -105,13 +92,8 @@ impl Ipod {
         if art_id != 0 && artdb_path.exists() {
             let mut a = ArtworkDb::parse(&std::fs::read(&artdb_path)?)?;
             let users: Vec<u64> = remaining.iter().filter(|r| r.2 == art_id).map(|r| r.3).collect();
-            if users.is_empty() {
-                if a.images().iter().any(|m| m.header_u32(0x10) == Some(art_id)) {
-                    a.remove_image(&self.artwork_dir(), art_id)?;
-                    out.artwork_removed = Some(art_id);
-                }
-            } else if a.image_owner(art_id) == Some(dbid) {
-                a.set_image_owner(art_id, users[0]);
+            if release_artwork(&mut a, &self.artwork_dir(), art_id, dbid, &users)? {
+                out.artwork_removed = Some(art_id);
             }
             art = Some(a);
         }
@@ -164,38 +146,11 @@ impl Ipod {
         for t in ["avformat_info", "item_to_container", "store_info", "podcast_info", "video_info", "video_characteristics", "container_seed"] {
             tx.execute(&format!("DELETE FROM {t} WHERE item_pid = ?"), [pid])?;
         }
-        let count = |col: &str, v: i64| -> rusqlite::Result<i64> {
-            tx.query_row(&format!("SELECT COUNT(*) FROM item WHERE {col} = ?"), [v], |r| r.get(0))
-        };
-        if album != 0 {
-            let n = count("album_pid", album)?;
-            if n == 0 {
-                tx.execute("DELETE FROM album WHERE pid = ?", [album])?;
-            } else {
-                tx.execute("UPDATE album SET item_count = ? WHERE pid = ?", params![n, album])?;
-                tx.execute(
-                    "UPDATE album SET artwork_item_pid = (SELECT pid FROM item WHERE album_pid = ?1 ORDER BY physical_order LIMIT 1)
-                     WHERE pid = ?1 AND artwork_item_pid = ?2",
-                    params![album, pid],
-                )?;
-            }
-        }
-        if artist != 0 && count("artist_pid", artist)? == 0 {
-            tx.execute("DELETE FROM artist WHERE pid = ?", [artist])?;
-        }
-        if track_artist != 0 && count("track_artist_pid", track_artist)? == 0 {
-            tx.execute("DELETE FROM track_artist WHERE pid = ?", [track_artist])?;
-        }
-        if composer != 0 && count("composer_pid", composer)? == 0 {
-            tx.execute("DELETE FROM composer WHERE pid = ?", [composer])?;
-        }
-        if genre != 0 && count("genre_id", genre)? == 0 {
-            // genre_map.genre_order es una posición correlativa: se cierra el hueco.
-            let g: i64 = tx.query_row("SELECT genre_order FROM genre_map WHERE id = ?", [genre], |r| r.get(0))?;
-            tx.execute("DELETE FROM genre_map WHERE id = ?", [genre])?;
-            tx.execute("UPDATE genre_map SET genre_order = genre_order - 1 WHERE genre_order > ?", [g])?;
-            tx.execute("UPDATE item SET genre_order = genre_order - 100 WHERE genre_order > ?", [g * 100])?;
-        }
+        cleanup_entities(
+            &tx,
+            &Refs { album, artist, track_artist, composer, genre },
+            pid,
+        )?;
         tx.execute("UPDATE track_size_calc SET size = MAX(size - ?, 0) WHERE kind = 'audio'", [size])?;
         tx.commit()?;
         drop(lib);
@@ -211,4 +166,109 @@ impl Ipod {
         extras.execute("DELETE FROM chapter WHERE item_pid = ?", [pid])?;
         Ok(())
     }
+}
+
+/// Quita de iTunesCDB el álbum (mhia) y el artista de álbum (mhii) si ya ninguna canción los
+/// usa. Si el álbum sigue en uso y su canción de portada (mhia 0x20) era `gone_dbid`, pasa a
+/// otra canción del álbum. Devuelve (álbum quitado, artista quitado).
+pub(crate) fn drop_unused_album_artist(db: &mut DbFile, album_id: u32, artist_id: u32, gone_dbid: u64) -> (bool, bool) {
+    let tracks: Vec<(u32, u32, u64)> = db
+        .datasets
+        .iter()
+        .filter(|d| d.header_u32(12) == Some(1))
+        .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
+        .filter(|t| &t.tag == b"mhit")
+        .map(|t| (hu32(t, 0x120), hu32(t, 0x1E0), hu64(t, 0x70)))
+        .collect();
+    let (mut album_removed, mut artist_removed) = (false, false);
+    if album_id != 0 {
+        if let Some(l) = dataset_list(db, 4) {
+            match tracks.iter().find(|t| t.0 == album_id && t.2 != gone_dbid) {
+                None => {
+                    let n = l.len();
+                    l.retain(|a| hu32(a, 0x10) != album_id);
+                    album_removed = l.len() < n;
+                }
+                Some(other) => {
+                    for a in l.iter_mut().filter(|a| hu32(a, 0x10) == album_id && hu64(a, 0x20) == gone_dbid) {
+                        set_u64(a, 0x20, other.2);
+                    }
+                }
+            }
+        }
+    }
+    if artist_id != 0 && !tracks.iter().any(|t| t.1 == artist_id && t.2 != gone_dbid) {
+        if let Some(l) = dataset_list(db, 8) {
+            let n = l.len();
+            l.retain(|a| hu32(a, 0x10) != artist_id);
+            artist_removed = l.len() < n;
+        }
+    }
+    (album_removed, artist_removed)
+}
+
+/// Suelta la imagen `art_id` de la canción `dbid`: si ninguna otra la usa (`users` vacío) se
+/// quita y se compactan los .ithmb; si sigue en uso y `dbid` era su canción de referencia,
+/// pasa a otra. Devuelve true si se ha quitado. No guarda ArtworkDB.
+pub(crate) fn release_artwork(art: &mut ArtworkDb, artwork_dir: &std::path::Path, art_id: u32, dbid: u64, users: &[u64]) -> Result<bool> {
+    let users: Vec<u64> = users.iter().copied().filter(|&u| u != dbid).collect();
+    if users.is_empty() {
+        if art.images().iter().any(|m| m.header_u32(0x10) == Some(art_id)) {
+            art.remove_image(artwork_dir, art_id)?;
+            return Ok(true);
+        }
+    } else if art.image_owner(art_id) == Some(dbid) {
+        art.set_image_owner(art_id, users[0]);
+    }
+    Ok(false)
+}
+
+/// Referencias de una canción a las entidades de Library.itdb (0 = ninguna).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Refs {
+    pub album: i64,
+    pub artist: i64,
+    pub track_artist: i64,
+    pub composer: i64,
+    pub genre: i64,
+}
+
+/// Tras quitar o cambiar las referencias de la canción `gone_pid`: borra de Library.itdb las
+/// entidades de `old` que ya no usa ninguna canción (cerrando el hueco de genre_order) y
+/// recuenta el álbum; si su canción de portada era `gone_pid` y ya no está en él, pasa a otra.
+pub(crate) fn cleanup_entities(tx: &Connection, old: &Refs, gone_pid: i64) -> Result<()> {
+    let count = |col: &str, v: i64| -> rusqlite::Result<i64> {
+        tx.query_row(&format!("SELECT COUNT(*) FROM item WHERE {col} = ?"), [v], |r| r.get(0))
+    };
+    if old.album != 0 {
+        let n = count("album_pid", old.album)?;
+        if n == 0 {
+            tx.execute("DELETE FROM album WHERE pid = ?", [old.album])?;
+        } else {
+            tx.execute("UPDATE album SET item_count = ? WHERE pid = ?", params![n, old.album])?;
+            tx.execute(
+                "UPDATE album SET artwork_item_pid = (SELECT pid FROM item WHERE album_pid = ?1 ORDER BY physical_order LIMIT 1)
+                 WHERE pid = ?1 AND artwork_item_pid = ?2
+                   AND NOT EXISTS (SELECT 1 FROM item WHERE pid = ?2 AND album_pid = ?1)",
+                params![old.album, gone_pid],
+            )?;
+        }
+    }
+    if old.artist != 0 && count("artist_pid", old.artist)? == 0 {
+        tx.execute("DELETE FROM artist WHERE pid = ?", [old.artist])?;
+    }
+    if old.track_artist != 0 && count("track_artist_pid", old.track_artist)? == 0 {
+        tx.execute("DELETE FROM track_artist WHERE pid = ?", [old.track_artist])?;
+    }
+    if old.composer != 0 && count("composer_pid", old.composer)? == 0 {
+        tx.execute("DELETE FROM composer WHERE pid = ?", [old.composer])?;
+    }
+    if old.genre != 0 && count("genre_id", old.genre)? == 0 {
+        // genre_map.genre_order es una posición correlativa: se cierra el hueco.
+        let g: i64 = tx.query_row("SELECT genre_order FROM genre_map WHERE id = ?", [old.genre], |r| r.get(0))?;
+        tx.execute("DELETE FROM genre_map WHERE id = ?", [old.genre])?;
+        tx.execute("UPDATE genre_map SET genre_order = genre_order - 1 WHERE genre_order > ?", [g])?;
+        tx.execute("UPDATE item SET genre_order = genre_order - 100 WHERE genre_order > ?", [g * 100])?;
+    }
+    Ok(())
 }

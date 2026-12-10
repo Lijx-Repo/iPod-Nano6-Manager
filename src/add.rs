@@ -241,50 +241,15 @@ impl Ipod {
         let ipod_path = format!(":iPod_Control:Music:{}", location.replace('/', ":"));
 
         // --- álbum (mhia) y artista del álbum (mhii) ---
-        let album_name = info.album.clone().unwrap_or_default();
-        let album_artist = info.effective_album_artist().unwrap_or("").to_owned();
-
-        let mut album_ref: Option<(u32, u64)> = None;
-        let mut artist_ref: Option<(u32, u64)> = None;
-        if let Some(albums) = dataset_list(&mut db, 4) {
-            album_ref = albums
-                .iter()
-                .find(|a| child_text(a, 200).as_deref() == Some(album_name.as_str()) && child_text(a, 201).as_deref() == Some(album_artist.as_str()))
-                .map(|a| (hu32(a, 0x10), hu64(a, 0x14)));
-        }
-        if let Some(artists) = dataset_list(&mut db, 8) {
-            artist_ref = artists
-                .iter()
-                .find(|a| child_text(a, 300).as_deref() == Some(album_artist.as_str()))
-                .map(|a| (hu32(a, 0x10), hu64(a, 0x14)));
-        }
-        let album_is_new = album_ref.is_none() && !album_name.is_empty();
-        let artist_is_new = artist_ref.is_none() && !album_artist.is_empty();
-        if album_is_new {
-            let (id, pid) = (new_id(), new_pid(&mut pids_used));
-            let albums = dataset_list(&mut db, 4).ok_or_else(|| Error::Format("no hay lista de álbumes".into()))?;
-            let mut a = albums.first().cloned().ok_or_else(|| Error::Format("no hay álbum plantilla".into()))?;
-            set_u32(&mut a, 0x10, id);
-            set_u64(&mut a, 0x14, pid);
-            set_u64(&mut a, 0x20, track_pid);
-            a.body = Body::Children(vec![
-                mhod_string(200, &album_name),
-                mhod_string(201, &album_artist),
-                mhod_string(202, &album_artist),
-            ]);
-            albums.push(a);
-            album_ref = Some((id, pid));
-        }
-        if artist_is_new {
-            let (id, pid) = (new_id(), new_pid(&mut pids_used));
-            let artists = dataset_list(&mut db, 8).ok_or_else(|| Error::Format("no hay lista de artistas".into()))?;
-            let mut a = artists.first().cloned().ok_or_else(|| Error::Format("no hay artista plantilla".into()))?;
-            set_u32(&mut a, 0x10, id);
-            set_u64(&mut a, 0x14, pid);
-            a.body = Body::Children(vec![mhod_string(300, &album_artist), mhod_string(301, &album_artist)]);
-            artists.push(a);
-            artist_ref = Some((id, pid));
-        }
+        let aa = find_or_create_album_artist(
+            &mut db,
+            info.album.as_deref().unwrap_or(""),
+            info.effective_album_artist().unwrap_or(""),
+            track_pid,
+            &mut new_id,
+            &mut || new_pid(&mut pids_used),
+        )?;
+        let (album_ref, artist_ref, album_is_new, artist_is_new) = (aa.album, aa.artist, aa.album_is_new, aa.artist_is_new);
 
         // --- mhit ---
         let mut t = template.clone();
@@ -518,37 +483,17 @@ impl Ipod {
             })?,
         };
 
-        // Artista del álbum (artist): el pid lo fija el mhii.
-        let album_artist = info.effective_album_artist().unwrap_or("");
-        let album_artist_order = if album_artist.is_empty() {
-            0
-        } else if ids.artist_is_new {
-            let order = insert_position(&tx, &ENT_ARTIST, album_artist)?;
-            tx.execute(
-                "INSERT INTO artist (pid, kind, name, name_order, sort_name, has_songs) VALUES (?, 2, ?, ?, ?, 1)",
-                params![ids.artist_pid, album_artist, order, album_artist],
-            )?;
-            order
-        } else {
-            tx.query_row("SELECT name_order FROM artist WHERE pid = ?", [ids.artist_pid], |r| r.get(0))?
-        };
-
-        // Álbum: el pid lo fija el mhia.
-        let album = info.album.as_deref().unwrap_or("");
-        let album_order = if album.is_empty() {
-            0
-        } else if ids.album_is_new {
-            let order = insert_position(&tx, &ENT_ALBUM, album)?;
-            tx.execute(
-                "INSERT INTO album (pid, kind, artwork_item_pid, artist_pid, name, name_order, has_songs, sort_order, artist_order, sort_name, artist_count_calc, item_count)
-                 VALUES (?, 2, ?, ?, ?, ?, 1, ?, ?, ?, 1, 1)",
-                params![ids.album_pid, ids.track_pid, ids.artist_pid, album, order, order, album_artist_order, album],
-            )?;
-            order
-        } else {
-            tx.execute("UPDATE album SET item_count = item_count + 1 WHERE pid = ?", [ids.album_pid])?;
-            tx.query_row("SELECT name_order FROM album WHERE pid = ?", [ids.album_pid], |r| r.get(0))?
-        };
+        // Artista del álbum (artist) y álbum: los pid los fijan el mhii y el mhia.
+        let (album_order, album_artist_order) = sql_album_artist(
+            &tx,
+            info.album.as_deref().unwrap_or(""),
+            info.effective_album_artist().unwrap_or(""),
+            ids.album_pid,
+            ids.album_is_new,
+            ids.artist_pid,
+            ids.artist_is_new,
+            ids.track_pid,
+        )?;
 
         // Compositor
         let (composer_pid, composer_order) = match info.composer.as_deref().filter(|s| !s.is_empty()) {
@@ -630,16 +575,115 @@ impl Ipod {
             "INSERT INTO item_to_container (item_pid, container_pid, physical_order) VALUES (?, ?, ?)",
             params![ids.track_pid, master, pos],
         )?;
-        if let Some(art) = ids.artwork_id {
-            tx.execute(
-                "UPDATE item SET artwork_status = 1, artwork_cache_id = ? WHERE pid = ?",
-                params![art, ids.track_pid],
-            )?;
-        }
+        // Portada: estado 1 con imagen y 2 sin ella, como iTunes (y como mhit 0xA4).
+        tx.execute(
+            "UPDATE item SET artwork_status = ?, artwork_cache_id = ? WHERE pid = ?",
+            params![if ids.artwork_id.is_some() { 1 } else { 2 }, ids.artwork_id.unwrap_or(0), ids.track_pid],
+        )?;
         tx.execute("UPDATE track_size_calc SET size = size + ? WHERE kind = 'audio'", [size])?;
         tx.commit()?;
         Ok(())
     }
+}
+
+/// Álbum (mhia) y artista de álbum (mhii) de una canción: (id, pid) de cada uno y si son nuevos.
+pub(crate) struct AlbumArtist {
+    pub album: Option<(u32, u64)>,
+    pub artist: Option<(u32, u64)>,
+    pub album_is_new: bool,
+    pub artist_is_new: bool,
+}
+
+/// Busca el álbum (por nombre y artista de álbum) y el artista de álbum en iTunesCDB, y crea
+/// los que falten clonando el primero de su lista. `track_pid` queda como canción de la
+/// portada del álbum nuevo (mhia 0x20).
+pub(crate) fn find_or_create_album_artist(
+    db: &mut DbFile,
+    album_name: &str,
+    album_artist: &str,
+    track_pid: u64,
+    new_id: &mut dyn FnMut() -> u32,
+    new_pid: &mut dyn FnMut() -> u64,
+) -> Result<AlbumArtist> {
+    let mut album = dataset_list(db, 4).and_then(|l| {
+        l.iter()
+            .find(|a| child_text(a, 200).as_deref() == Some(album_name) && child_text(a, 201).as_deref() == Some(album_artist))
+            .map(|a| (hu32(a, 0x10), hu64(a, 0x14)))
+    });
+    let mut artist = dataset_list(db, 8).and_then(|l| {
+        l.iter().find(|a| child_text(a, 300).as_deref() == Some(album_artist)).map(|a| (hu32(a, 0x10), hu64(a, 0x14)))
+    });
+    let album_is_new = album.is_none() && !album_name.is_empty();
+    let artist_is_new = artist.is_none() && !album_artist.is_empty();
+    if album_is_new {
+        let (id, pid) = (new_id(), new_pid());
+        let albums = dataset_list(db, 4).ok_or_else(|| Error::Format("no hay lista de álbumes".into()))?;
+        let mut a = albums.first().cloned().ok_or_else(|| Error::Format("no hay álbum plantilla".into()))?;
+        set_u32(&mut a, 0x10, id);
+        set_u64(&mut a, 0x14, pid);
+        set_u64(&mut a, 0x20, track_pid);
+        a.body = Body::Children(vec![
+            mhod_string(200, album_name),
+            mhod_string(201, album_artist),
+            mhod_string(202, album_artist),
+        ]);
+        albums.push(a);
+        album = Some((id, pid));
+    }
+    if artist_is_new {
+        let (id, pid) = (new_id(), new_pid());
+        let artists = dataset_list(db, 8).ok_or_else(|| Error::Format("no hay lista de artistas".into()))?;
+        let mut a = artists.first().cloned().ok_or_else(|| Error::Format("no hay artista plantilla".into()))?;
+        set_u32(&mut a, 0x10, id);
+        set_u64(&mut a, 0x14, pid);
+        a.body = Body::Children(vec![mhod_string(300, album_artist), mhod_string(301, album_artist)]);
+        artists.push(a);
+        artist = Some((id, pid));
+    }
+    Ok(AlbumArtist { album, artist, album_is_new, artist_is_new })
+}
+
+/// Filas de `artist` y `album` en Library.itdb para una canción: crea las nuevas en su
+/// posición (desplazando las de detrás) o suma la canción al álbum existente.
+/// Devuelve (album_order, album_artist_order).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sql_album_artist(
+    tx: &Connection,
+    album: &str,
+    album_artist: &str,
+    album_pid: i64,
+    album_is_new: bool,
+    artist_pid: i64,
+    artist_is_new: bool,
+    track_pid: i64,
+) -> Result<(i64, i64)> {
+    let album_artist_order = if album_artist.is_empty() {
+        0
+    } else if artist_is_new {
+        let order = insert_position(tx, &ENT_ARTIST, album_artist)?;
+        tx.execute(
+            "INSERT INTO artist (pid, kind, name, name_order, sort_name, has_songs) VALUES (?, 2, ?, ?, ?, 1)",
+            params![artist_pid, album_artist, order, album_artist],
+        )?;
+        order
+    } else {
+        tx.query_row("SELECT name_order FROM artist WHERE pid = ?", [artist_pid], |r| r.get(0))?
+    };
+    let album_order = if album.is_empty() {
+        0
+    } else if album_is_new {
+        let order = insert_position(tx, &ENT_ALBUM, album)?;
+        tx.execute(
+            "INSERT INTO album (pid, kind, artwork_item_pid, artist_pid, name, name_order, has_songs, sort_order, artist_order, sort_name, artist_count_calc, item_count)
+             VALUES (?, 2, ?, ?, ?, ?, 1, ?, ?, ?, 1, 1)",
+            params![album_pid, track_pid, artist_pid, album, order, order, album_artist_order, album],
+        )?;
+        order
+    } else {
+        tx.execute("UPDATE album SET item_count = item_count + 1 WHERE pid = ?", [album_pid])?;
+        tx.query_row("SELECT name_order FROM album WHERE pid = ?", [album_pid], |r| r.get(0))?
+    };
+    Ok((album_order, album_artist_order))
 }
 
 struct SqlIds {
@@ -656,7 +700,7 @@ struct SqlIds {
 
 /// Entidad con orden propio: tabla, columna de nombre, de clave de orden, de orden,
 /// y la columna de `item` que lleva el mismo orden.
-struct Entity {
+pub(crate) struct Entity {
     table: &'static str,
     name_col: &'static str,
     key_col: &'static str,
@@ -664,28 +708,28 @@ struct Entity {
     mirrors: &'static [(&'static str, &'static str)],
 }
 
-const ENT_TRACK_ARTIST: Entity = Entity {
+pub(crate) const ENT_TRACK_ARTIST: Entity = Entity {
     table: "track_artist",
     name_col: "name",
     key_col: "sort_name",
     order_col: "name_order",
     mirrors: &[("item", "artist_order")],
 };
-const ENT_ARTIST: Entity = Entity {
+pub(crate) const ENT_ARTIST: Entity = Entity {
     table: "artist",
     name_col: "name",
     key_col: "sort_name",
     order_col: "name_order",
     mirrors: &[("item", "album_artist_order"), ("album", "artist_order")],
 };
-const ENT_ALBUM: Entity = Entity {
+pub(crate) const ENT_ALBUM: Entity = Entity {
     table: "album",
     name_col: "name",
     key_col: "sort_name",
     order_col: "name_order",
     mirrors: &[("item", "album_order"), ("album", "sort_order")],
 };
-const ENT_COMPOSER: Entity = Entity {
+pub(crate) const ENT_COMPOSER: Entity = Entity {
     table: "composer",
     name_col: "name",
     key_col: "sort_name",
@@ -694,7 +738,7 @@ const ENT_COMPOSER: Entity = Entity {
 };
 
 /// Busca la entidad por nombre o la crea (pid = máximo + 1). Devuelve (pid, orden).
-fn entity(
+pub(crate) fn entity(
     tx: &Connection,
     e: &Entity,
     name: &str,
@@ -745,7 +789,7 @@ fn insert_position(tx: &Connection, e: &Entity, key: &str) -> Result<i64> {
 }
 
 /// Orden por título: reutiliza el de un título igual; si no, intercala y desplaza.
-fn order_for_item_title(tx: &Connection, title: &str) -> Result<i64> {
+pub(crate) fn order_for_item_title(tx: &Connection, title: &str) -> Result<i64> {
     let rows: Vec<(String, i64)> = tx
         .prepare("SELECT COALESCE(sort_title, title, ''), title_order FROM item WHERE title_order > 0 ORDER BY title_order")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -764,7 +808,7 @@ fn order_for_item_title(tx: &Connection, title: &str) -> Result<i64> {
 }
 
 /// Busca o crea un género. Devuelve (id, posición).
-fn genre(tx: &Connection, name: &str) -> Result<(i64, i64)> {
+pub(crate) fn genre(tx: &Connection, name: &str) -> Result<(i64, i64)> {
     if let Some(found) = tx
         .query_row("SELECT id, genre_order FROM genre_map WHERE genre = ?", [name], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
