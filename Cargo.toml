@@ -1,0 +1,20 @@
+[package]
+name = "ipodkit"
+version = "0.1.0"
+edition = "2021"
+description = "Leer (y en el futuro escribir) la biblioteca musical de iPods clásicos y nano sin iTunes"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "ipodkit"
+
+[[bin]]
+name = "ipodkit-info"
+path = "src/bin/ipodkit-info.rs"
+
+[dependencies]
+flate2 = "1"
+plist = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha1 = "0.10"
+thiserror = "1"
