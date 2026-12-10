@@ -81,6 +81,16 @@ fn check(ipod: &Ipod) {
         assert_eq!(name, p.name);
         assert_eq!(sql_items(ipod, p.id), p.tracks, "lista '{}'", p.name);
     }
+    // Cada container tiene su fila de container_ui en Dynamic.itdb (sin ella el iPod no muestra la lista).
+    let pids = |c: &Connection, sql: &str| -> Vec<i64> {
+        c.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    let dynamic = Connection::open(ipod.itlp_dir().join("Dynamic.itdb")).unwrap();
+    assert_eq!(
+        pids(&lib(ipod), "SELECT pid FROM container ORDER BY pid"),
+        pids(&dynamic, "SELECT container_pid FROM container_ui ORDER BY container_pid"),
+        "container y container_ui no coinciden"
+    );
     let ok: String = lib(ipod).query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
     assert_eq!(ok, "ok");
     let v = ipod.verify_hashab().unwrap();

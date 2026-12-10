@@ -191,11 +191,18 @@ impl Ipod {
                     media_kinds, workout_template_id, is_hidden, smart_is_folder, smart_is_dynamic, smart_is_filtered,
                     smart_is_genius, smart_enabled_only, smart_is_limited, smart_limit_kind, smart_limit_order,
                     smart_evaluation_order, smart_limit_value, smart_reverse_limit_order)
-                 VALUES (?, 0, ?, ?, ?, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)",
+                 VALUES (?, 0, ?, ?, ?, 0, 0, 1, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)",
                 params![id as i64, cf, cf, name],
             )?;
             renumber_names(tx)
         })?;
+        // Ajustes de reproducción: iTunes pone una fila por lista y el iPod no muestra las que no la tienen.
+        self.dynamic()?.execute(
+            "INSERT OR REPLACE INTO container_ui (container_pid, play_order, is_reversed, album_field_order, repeat_mode,
+                shuffle_items, has_been_shuffled)
+             VALUES (?, ?, 0, 1, 0, 0, 0)",
+            params![id as i64, SORT_MANUAL],
+        )?;
         self.write_db(&db, rnd)?;
         Ok(id)
     }
@@ -235,6 +242,7 @@ impl Ipod {
             tx.execute("DELETE FROM container WHERE pid = ?", [id as i64])?;
             renumber_names(tx)
         })?;
+        self.dynamic()?.execute("DELETE FROM container_ui WHERE container_pid = ?", [id as i64])?;
         self.write_db(&db, rnd)
     }
 
@@ -359,6 +367,10 @@ impl Ipod {
         let uuid = self.hashab_uuid()?;
         std::fs::write(self.itunesdb_path()?, db.to_file(Some(HashAbKey { uuid: &uuid, rnd }))?)?;
         Ok(())
+    }
+
+    fn dynamic(&self) -> Result<Connection> {
+        Ok(Connection::open(self.itlp_dir().join("Dynamic.itdb"))?)
     }
 
     fn with_library(&self, f: impl FnOnce(&Transaction) -> Result<()>) -> Result<()> {
