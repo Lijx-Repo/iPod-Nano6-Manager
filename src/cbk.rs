@@ -1,13 +1,13 @@
-//! `Locations.itdb.cbk`: firma de `Locations.itdb`.
+//! `Locations.itdb.cbk`: signature of `Locations.itdb`.
 //!
-//! Formato (nano 6G, hashAB):
+//! Format (nano 6G, hashAB):
 //! ```text
 //! [57 bytes]  hashAB(final_sha1, uuid)
-//! [20 bytes]  final_sha1 = SHA1(sha1_bloque_0 || sha1_bloque_1 || …)
-//! [20 bytes]  SHA1 de cada bloque de 1024 bytes de Locations.itdb
+//! [20 bytes]  final_sha1 = SHA1(sha1_block_0 || sha1_block_1 || …)
+//! [20 bytes]  SHA1 of each 1024-byte block of Locations.itdb
 //! ```
-//! Aquí se comprueban las dos partes SHA1; la firma hashAB se comprueba con
-//! [`crate::hashab::verify`] sobre `final_sha1`.
+//! The two SHA1 parts are checked here; the hashAB signature is checked with
+//! [`crate::hashab::verify`] over `final_sha1`.
 
 use crate::{fmt_err, Result};
 use sha1::{Digest, Sha1};
@@ -25,7 +25,7 @@ pub struct Cbk {
 pub struct CbkCheck {
     pub blocks_expected: usize,
     pub blocks_in_cbk: usize,
-    /// Índices de bloque cuyo SHA1 no coincide.
+    /// Indices of blocks whose SHA1 does not match.
     pub mismatched_blocks: Vec<usize>,
     pub final_sha1_ok: bool,
 }
@@ -37,12 +37,12 @@ impl CbkCheck {
 }
 
 impl Cbk {
-    /// `signature_len`: 57 para hashAB, 46 para hash72.
+    /// `signature_len`: 57 for hashAB, 46 for hash72.
     pub fn parse(data: &[u8], signature_len: usize) -> Result<Self> {
         let rest = data.len().checked_sub(signature_len + 20);
         match rest {
             Some(r) if r % 20 == 0 => {}
-            _ => return fmt_err(format!("tamaño de cbk {} incompatible con firma de {signature_len} bytes", data.len())),
+            _ => return fmt_err(format!("cbk size {} incompatible with a {signature_len}-byte signature", data.len())),
         }
         let signature = data[..signature_len].to_vec();
         let final_sha1 = data[signature_len..signature_len + 20].try_into().unwrap();
@@ -53,7 +53,7 @@ impl Cbk {
         Ok(Self { signature, final_sha1, block_sha1s })
     }
 
-    /// Comprueba los SHA1 frente al contenido actual de `Locations.itdb`.
+    /// Checks the SHA1s against the current contents of `Locations.itdb`.
     pub fn check(&self, locations_itdb: &[u8]) -> CbkCheck {
         let computed = block_hashes(locations_itdb);
         let mismatched_blocks = computed
@@ -72,7 +72,7 @@ impl Cbk {
     }
 }
 
-/// Genera `Locations.itdb.cbk` firmado con hashAB para el contenido de `Locations.itdb`.
+/// Builds a hashAB-signed `Locations.itdb.cbk` for the contents of `Locations.itdb`.
 pub fn build_hashab(locations_itdb: &[u8], uuid: &[u8; 8], rnd: &[u8; 23]) -> Vec<u8> {
     let blocks = block_hashes(locations_itdb);
     let final_sha1 = final_hash(&blocks);
@@ -86,13 +86,13 @@ pub fn build_hashab(locations_itdb: &[u8], uuid: &[u8; 8], rnd: &[u8; 23]) -> Ve
     out
 }
 
-/// SHA1 de cada bloque completo de 1024 bytes. Igual que libgpod, un último bloque
-/// incompleto se ignora (en la práctica no ocurre: SQLite usa páginas de 1024 o más).
+/// SHA1 of each full 1024-byte block. As in libgpod, a trailing partial block
+/// is ignored (it does not happen in practice: SQLite uses pages of 1024 bytes or more).
 pub fn block_hashes(data: &[u8]) -> Vec<[u8; 20]> {
     data.chunks_exact(BLOCK_SIZE).map(|b| Sha1::digest(b).into()).collect()
 }
 
-/// SHA1 de la concatenación de los SHA1 de bloque.
+/// SHA1 of the concatenated block SHA1s.
 pub fn final_hash(blocks: &[[u8; 20]]) -> [u8; 20] {
     let mut h = Sha1::new();
     for b in blocks {

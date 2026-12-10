@@ -1,23 +1,23 @@
 /*
- * ipodkit: gestionar la música de un iPod (nano 6G y similares) sin iTunes.
+ * ipodkit: manage the music on an iPod (nano 6G and similar) without iTunes.
  *
- * Convenciones
- * - Todos los textos van en UTF-8 terminados en NUL (también las rutas).
- * - Las funciones que pueden fallar devuelven un código IPODKIT_* (0 = IPODKIT_OK).
- *   ipodkit_last_error() da el mensaje del último error del hilo.
- * - Lo que crea la biblioteca se libera con su función *_free / ipodkit_close.
- *   Los textos de una lista (ipodkit_track, ipodkit_playlist) valen mientras la lista viva.
- * - Las canciones se identifican por su dbid (64 bits). El id (32 bits) es el número que
- *   muestran las herramientas y puede cambiar al reescribir la base de datos.
- * - Las funciones que escriben dejan la base firmada y coherente en cada llamada. Antes de
- *   desconectar el iPod hay que expulsarlo (ipodkit_eject o desde el sistema).
- * - Un ipodkit_ipod no debe usarse desde dos hilos a la vez.
+ * Conventions
+ * - All strings are NUL-terminated UTF-8 (paths too).
+ * - Functions that can fail return an IPODKIT_* code (0 = IPODKIT_OK).
+ *   ipodkit_last_error() returns the message of the thread's last error.
+ * - Everything the library creates is released with its *_free function / ipodkit_close.
+ *   Strings inside a list (ipodkit_track, ipodkit_playlist) stay valid while the list lives.
+ * - Tracks are identified by their dbid (64 bits). The id (32 bits) is the number the tools
+ *   show and may change when the database is rewritten.
+ * - Every function that writes leaves the database signed and consistent. Eject the iPod
+ *   (ipodkit_eject or from the OS) before unplugging it.
+ * - An ipodkit_ipod must not be used from two threads at the same time.
  *
- * Enlazado (Windows/MSVC)
- * - Dinámico: ipodkit.dll + ipodkit.dll.lib.
- * - Estático: ipodkit.lib, definiendo IPODKIT_STATIC y añadiendo
+ * Linking (Windows/MSVC)
+ * - Dynamic: ipodkit.dll + ipodkit.dll.lib.
+ * - Static: ipodkit.lib, defining IPODKIT_STATIC and adding
  *   bcrypt.lib advapi32.lib kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib
- *   synchronization.lib (lista de `cargo rustc --lib --crate-type staticlib -- --print native-static-libs`).
+ *   synchronization.lib (list from `cargo rustc --lib --crate-type staticlib -- --print native-static-libs`).
  */
 #ifndef IPODKIT_H
 #define IPODKIT_H
@@ -36,73 +36,73 @@
 extern "C" {
 #endif
 
-/* ------------------------------------------------------------------ errores */
+/* ------------------------------------------------------------------ errors */
 
 #define IPODKIT_OK 0
-#define IPODKIT_ERR_ARGUMENT 1  /* puntero NULL, texto no UTF-8, índice o número no válido */
-#define IPODKIT_ERR_IO 2        /* error de lectura o escritura */
-#define IPODKIT_ERR_FORMAT 3    /* datos no válidos o no soportados */
-#define IPODKIT_ERR_NOT_FOUND 4 /* no existe (iPod, canción, lista…) */
-#define IPODKIT_ERR_DATABASE 5  /* error de SQLite o de plist */
-#define IPODKIT_ERR_DEVICE 6    /* no se ha podido expulsar o montar la unidad */
-#define IPODKIT_ERR_INTERNAL 7  /* fallo interno de la biblioteca */
+#define IPODKIT_ERR_ARGUMENT 1  /* NULL pointer, non-UTF-8 string, invalid index or number */
+#define IPODKIT_ERR_IO 2        /* read or write error */
+#define IPODKIT_ERR_FORMAT 3    /* invalid or unsupported data */
+#define IPODKIT_ERR_NOT_FOUND 4 /* does not exist (iPod, track, playlist...) */
+#define IPODKIT_ERR_DATABASE 5  /* SQLite or plist error */
+#define IPODKIT_ERR_DEVICE 6    /* the drive could not be ejected or mounted */
+#define IPODKIT_ERR_INTERNAL 7  /* internal library failure */
 
-/* Mensaje del último error en este hilo ("" si la última llamada fue bien).
- * Vale hasta la siguiente llamada a ipodkit en el mismo hilo. No se libera. */
+/* Message of the last error on this thread ("" if the last call succeeded).
+ * Valid until the next ipodkit call on the same thread. Do not free it. */
 IPODKIT_API const char *ipodkit_last_error(void);
 
-/* Versión de la biblioteca, p. ej. "0.1.0". No se libera. */
+/* Library version, e.g. "0.1.0". Do not free it. */
 IPODKIT_API const char *ipodkit_version(void);
 
-/* Libera un texto devuelto por ipodkit (admite NULL). */
+/* Frees a string returned by ipodkit (NULL is allowed). */
 IPODKIT_API void ipodkit_string_free(char *s);
 
 /* ------------------------------------------------------------------ iPod */
 
 typedef struct ipodkit_ipod ipodkit_ipod;
 
-/* Abre el iPod montado en root: la carpeta que contiene iPod_Control, p. ej. "F:\\". */
+/* Opens the iPod mounted at root: the folder that contains iPod_Control, e.g. "F:\\". */
 IPODKIT_API int ipodkit_open(const char *root, ipodkit_ipod **out);
 
-/* Cierra el iPod (admite NULL). No expulsa la unidad. */
+/* Closes the iPod (NULL is allowed). Does not eject the drive. */
 IPODKIT_API void ipodkit_close(ipodkit_ipod *ipod);
 
-/* Modelo y número de serie (este puede salir NULL). Liberar con ipodkit_string_free.
- * Cualquier puntero de salida puede ser NULL. */
+/* Model and serial number (the serial may come back NULL). Free with ipodkit_string_free.
+ * Either output pointer may be NULL. */
 IPODKIT_API int ipodkit_device_info(const ipodkit_ipod *ipod, char **model, char **serial);
 
-/* Comprueba las firmas de la base de datos (Locations.itdb.cbk e iTunesCDB). */
+/* Checks the database signatures (Locations.itdb.cbk and iTunesCDB). */
 IPODKIT_API int ipodkit_verify(const ipodkit_ipod *ipod, bool *cbk_ok, bool *itunesdb_ok);
 
-/* ------------------------------------------------------------------ lotes */
+/* ------------------------------------------------------------------ batches */
 
-/* Un lote agrupa muchas operaciones y escribe la base en el iPod una sola vez, al final.
- * Es mucho más rápido para añadir o cambiar muchas canciones, y si se cancela (o falla
- * algo antes de confirmar) el iPod queda como estaba.
+/* A batch groups many operations and writes the database to the iPod only once, at the end.
+ * It is much faster for adding or changing many tracks, and if it is aborted (or something
+ * fails before the commit) the iPod is left as it was.
  *
  *   ipodkit_batch *b;
  *   ipodkit_batch_begin(ipod, &b);
  *   const ipodkit_ipod *w = ipodkit_batch_ipod(b);
  *   ipodkit_add_track(w, ...);  ipodkit_edit_track(w, ...);  ...
- *   ipodkit_batch_commit(b);    // o ipodkit_batch_abort(b)
+ *   ipodkit_batch_commit(b);    // or ipodkit_batch_abort(b)
  *
- * El audio de las canciones nuevas se copia al iPod en el momento; el de las borradas se
- * quita al confirmar. Mientras el lote esté abierto no hay que escribir con el iPod
- * original. Tanto commit como abort cierran el lote. */
+ * Audio for new tracks is copied to the iPod right away; audio for removed tracks is deleted
+ * on commit. While the batch is open, do not write through the original iPod. Both commit
+ * and abort close the batch. */
 typedef struct ipodkit_batch ipodkit_batch;
 
 IPODKIT_API int ipodkit_batch_begin(const ipodkit_ipod *ipod, ipodkit_batch **out);
-/* El iPod de trabajo del lote; vale hasta cerrarlo. No se cierra con ipodkit_close. */
+/* The batch's working iPod; valid until the batch is closed. Do not close it with ipodkit_close. */
 IPODKIT_API const ipodkit_ipod *ipodkit_batch_ipod(const ipodkit_batch *batch);
 IPODKIT_API int ipodkit_batch_commit(ipodkit_batch *batch);
 IPODKIT_API int ipodkit_batch_abort(ipodkit_batch *batch);
 
-/* ------------------------------------------------------------------ canciones */
+/* ------------------------------------------------------------------ tracks */
 
 typedef struct ipodkit_track {
     uint32_t id;
     uint64_t dbid;
-    /* NULL si el campo está vacío */
+    /* NULL if the field is empty */
     const char *title;
     const char *artist;
     const char *album;
@@ -110,7 +110,7 @@ typedef struct ipodkit_track {
     const char *genre;
     const char *composer;
     const char *comment;
-    const char *filetype;  /* "MP3" o "M4A" */
+    const char *filetype;  /* "MP3" or "M4A" */
     const char *ipod_path; /* ":iPod_Control:Music:F01:ABCD.mp3" */
     const char *file_path; /* "F:\\iPod_Control\\Music\\F01\\ABCD.mp3" */
     uint32_t year;
@@ -122,24 +122,24 @@ typedef struct ipodkit_track {
     uint32_t bitrate_kbps;
     uint32_t sample_rate;
     uint32_t size_bytes;
-    uint32_t play_count; /* las que lleva el iPod */
-    uint32_t rating;     /* 0-100, 20 por estrella */
-    int64_t time_added;  /* segundos Unix (UTC); 0 si no hay */
-    int64_t last_played; /* segundos Unix (UTC); 0 si no hay */
-    uint32_t artwork_id; /* 0 = sin portada */
+    uint32_t play_count; /* as recorded on the iPod */
+    uint32_t rating;     /* 0-100, 20 per star */
+    int64_t time_added;  /* Unix seconds (UTC); 0 if unknown */
+    int64_t last_played; /* Unix seconds (UTC); 0 if never */
+    uint32_t artwork_id; /* 0 = no artwork */
     uint32_t skip_count;
-    uint32_t new_plays;   /* reproducciones en el iPod desde ipodkit_mark_stats_synced */
-    uint32_t new_skips;   /* saltos en el iPod desde ipodkit_mark_stats_synced */
-    int64_t last_skipped; /* segundos Unix (UTC); 0 si no hay */
-    uint32_t media_kind;  /* IPODKIT_MEDIA_* (otros valores: vídeo, etc.) */
+    uint32_t new_plays;   /* plays on the iPod since ipodkit_mark_stats_synced */
+    uint32_t new_skips;   /* skips on the iPod since ipodkit_mark_stats_synced */
+    int64_t last_skipped; /* Unix seconds (UTC); 0 if never */
+    uint32_t media_kind;  /* IPODKIT_MEDIA_* (other values: video, etc.) */
 } ipodkit_track;
 
 typedef struct ipodkit_tracks ipodkit_tracks;
 
-/* Todas las canciones del iPod. */
+/* All tracks on the iPod. */
 IPODKIT_API int ipodkit_list_tracks(const ipodkit_ipod *ipod, ipodkit_tracks **out);
 
-/* Canciones con ese id o cuyo título contiene query (sin distinguir mayúsculas). */
+/* Tracks whose id is query or whose title contains query (case-insensitive). */
 IPODKIT_API int ipodkit_find_tracks(const ipodkit_ipod *ipod, const char *query, ipodkit_tracks **out);
 
 IPODKIT_API size_t ipodkit_tracks_count(const ipodkit_tracks *list);
@@ -149,31 +149,31 @@ IPODKIT_API void ipodkit_tracks_free(ipodkit_tracks *list);
 typedef struct ipodkit_added {
     uint32_t id;
     uint64_t dbid;
-    uint32_t artwork_id; /* 0 si no tiene portada */
-    bool artwork_reused; /* la portada ya estaba en el iPod */
+    uint32_t artwork_id; /* 0 if the track has no artwork */
+    bool artwork_reused; /* the artwork was already on the iPod */
 } ipodkit_added;
 
 #define IPODKIT_KEEP (-1)
 
-/* Tipos de contenido (media_kind). */
+/* Media kinds (media_kind). */
 #define IPODKIT_MEDIA_MUSIC 1
-#define IPODKIT_MEDIA_PODCAST 4   /* menú Podcasts; agrupados por álbum (= programa) */
-#define IPODKIT_MEDIA_AUDIOBOOK 8 /* menú Audiolibros */
+#define IPODKIT_MEDIA_PODCAST 4   /* Podcasts menu; grouped by album (= show) */
+#define IPODKIT_MEDIA_AUDIOBOOK 8 /* Audiobooks menu */
 
-/* Copia al iPod un MP3, AAC o Apple Lossless (.m4a/.m4b) y lo añade con los datos de sus
- * etiquetas. title y artwork_path (JPEG/PNG) son opcionales (NULL): sustituyen al título y
- * a la portada del archivo. out puede ser NULL. */
+/* Copies an MP3, AAC or Apple Lossless file (.m4a/.m4b) to the iPod and adds it using its
+ * tags. title and artwork_path (JPEG/PNG) are optional (NULL); they replace the file's title
+ * and artwork. out may be NULL. */
 IPODKIT_API int ipodkit_add_track(const ipodkit_ipod *ipod, const char *audio_path, const char *title,
                                   const char *artwork_path, ipodkit_added *out);
-/* Igual, indicando el tipo de contenido (IPODKIT_MEDIA_*); con IPODKIT_KEEP se deduce del
- * archivo (.m4b = audiolibro; si no, música). */
+/* Same, with an explicit media kind (IPODKIT_MEDIA_*); with IPODKIT_KEEP it is inferred from
+ * the file (.m4b = audiobook; otherwise music). */
 IPODKIT_API int ipodkit_add_track_as(const ipodkit_ipod *ipod, const char *audio_path, const char *title,
                                      const char *artwork_path, int32_t media_kind, ipodkit_added *out);
 
-/* Cambios para ipodkit_edit_track; inicializar con ipodkit_track_edit_init.
- * Textos: NULL = no cambiar, "" = borrar (el título no se puede borrar).
- * Números: IPODKIT_KEEP = no cambiar.
- * artwork_path: NULL = no cambiar, "" = quitar la portada, ruta = nueva portada (JPEG/PNG). */
+/* Changes for ipodkit_edit_track; initialise with ipodkit_track_edit_init.
+ * Strings: NULL = keep, "" = clear (the title cannot be cleared).
+ * Numbers: IPODKIT_KEEP = keep.
+ * artwork_path: NULL = keep, "" = remove the artwork, path = new artwork (JPEG/PNG). */
 typedef struct ipodkit_track_edit {
     const char *title;
     const char *artist;
@@ -188,54 +188,54 @@ typedef struct ipodkit_track_edit {
     int32_t disc_number;
     int32_t disc_count;
     const char *artwork_path;
-    int32_t media_kind; /* IPODKIT_MEDIA_* o IPODKIT_KEEP */
+    int32_t media_kind; /* IPODKIT_MEDIA_* or IPODKIT_KEEP */
 } ipodkit_track_edit;
 
 IPODKIT_API void ipodkit_track_edit_init(ipodkit_track_edit *edit);
 
-/* Cambia los datos de una canción; lo no indicado se conserva (archivo, reproducciones,
- * valoración, listas). Álbumes, artistas o portadas que se queden sin uso se borran. */
+/* Changes a track's metadata; anything not set is kept (file, play counts, rating,
+ * playlists). Albums, artists or artwork left unused are deleted. */
 IPODKIT_API int ipodkit_edit_track(const ipodkit_ipod *ipod, uint64_t dbid, const ipodkit_track_edit *edit);
 
-/* Quita la canción del iPod: base de datos, listas y archivo de audio. */
+/* Removes the track from the iPod: database, playlists and audio file. */
 IPODKIT_API int ipodkit_remove_track(const ipodkit_ipod *ipod, uint64_t dbid);
 
-/* ------------------------------------------------------------------ valoraciones y reproducciones */
+/* ------------------------------------------------------------------ ratings and play counts */
 
-/* Valoración: 0 (sin valorar), 20, 40, 60, 80 o 100 (cinco estrellas). */
+/* Rating: 0 (unrated), 20, 40, 60, 80 or 100 (five stars). */
 IPODKIT_API int ipodkit_set_rating(const ipodkit_ipod *ipod, uint64_t dbid, uint32_t rating);
-/* Fija reproducciones y saltos (p. ej. los del PC, o 0 para reiniciar); new_plays y
- * new_skips quedan a 0. */
+/* Sets the play and skip counts (e.g. the PC's, or 0 to reset them); new_plays and
+ * new_skips become 0. */
 IPODKIT_API int ipodkit_set_play_counts(const ipodkit_ipod *ipod, uint64_t dbid, uint32_t plays, uint32_t skips);
-/* Da por recogidas las reproducciones y saltos nuevos (new_plays/new_skips) de todas las
- * canciones, como iTunes al sincronizar. out_count puede ser NULL. */
+/* Marks the new plays and skips (new_plays/new_skips) of every track as collected, like
+ * iTunes does when syncing. out_count may be NULL. */
 IPODKIT_API int ipodkit_mark_stats_synced(const ipodkit_ipod *ipod, size_t *out_count);
 
-/* ------------------------------------------------------------------ portadas */
+/* ------------------------------------------------------------------ artwork */
 
 typedef struct ipodkit_image ipodkit_image;
 
-/* Portada de una canción. Si no tiene, devuelve IPODKIT_OK con *out = NULL.
- * El iPod guarda varios tamaños: se elige el menor que mida al menos min_size píxeles de
- * ancho (0 = el mayor; en el nano 6G, 240x240). */
+/* A track's artwork. If it has none, returns IPODKIT_OK with *out = NULL.
+ * The iPod stores several sizes: the smallest one at least min_size pixels wide is chosen
+ * (0 = the largest; 240x240 on the nano 6G). */
 IPODKIT_API int ipodkit_track_artwork(const ipodkit_ipod *ipod, uint64_t dbid, uint32_t min_size, ipodkit_image **out);
 IPODKIT_API void ipodkit_image_size(const ipodkit_image *img, uint32_t *width, uint32_t *height);
-/* Píxeles RGB, 3 bytes por píxel, fila a fila sin relleno. Valen mientras viva la imagen. */
+/* RGB pixels, 3 bytes per pixel, row by row with no padding. Valid while the image lives. */
 IPODKIT_API const uint8_t *ipodkit_image_rgb(const ipodkit_image *img, size_t *len);
-/* La imagen en PNG; liberar con ipodkit_bytes_free(*data, *len). */
+/* The image as PNG; free with ipodkit_bytes_free(*data, *len). */
 IPODKIT_API int ipodkit_image_png(const ipodkit_image *img, uint8_t **data, size_t *len);
 IPODKIT_API void ipodkit_image_free(ipodkit_image *img);
 IPODKIT_API void ipodkit_bytes_free(uint8_t *data, size_t len);
 
-/* ------------------------------------------------------------------ listas */
+/* ------------------------------------------------------------------ playlists */
 
 typedef struct ipodkit_playlist {
     uint64_t id;
     const char *name;
-    bool is_master; /* la lista principal (toda la biblioteca): no se puede modificar */
-    bool is_smart;  /* lista inteligente: sus canciones las deciden sus reglas */
+    bool is_master; /* the master playlist (the whole library): cannot be modified */
+    bool is_smart;  /* smart playlist: its rules decide its tracks */
     size_t track_count;
-    const uint64_t *tracks; /* track_count dbid, en orden (NULL si está vacía) */
+    const uint64_t *tracks; /* track_count dbids, in order (NULL if empty) */
 } ipodkit_playlist;
 
 typedef struct ipodkit_playlists ipodkit_playlists;
@@ -245,91 +245,94 @@ IPODKIT_API size_t ipodkit_playlists_count(const ipodkit_playlists *list);
 IPODKIT_API int ipodkit_playlists_get(const ipodkit_playlists *list, size_t index, ipodkit_playlist *out);
 IPODKIT_API void ipodkit_playlists_free(ipodkit_playlists *list);
 
-/* Crea una lista vacía; out_id (puede ser NULL) recibe su id. */
+/* Creates an empty playlist; out_id (may be NULL) receives its id. */
 IPODKIT_API int ipodkit_playlist_create(const ipodkit_ipod *ipod, const char *name, uint64_t *out_id);
 IPODKIT_API int ipodkit_playlist_rename(const ipodkit_ipod *ipod, uint64_t id, const char *name);
-/* Borra la lista; las canciones siguen en el iPod. */
+/* Deletes the playlist; its tracks stay on the iPod. */
 IPODKIT_API int ipodkit_playlist_delete(const ipodkit_ipod *ipod, uint64_t id);
-/* Añade canciones al final (se saltan las que ya estaban). */
+/* Appends tracks (tracks already in the playlist are skipped). */
 IPODKIT_API int ipodkit_playlist_add_tracks(const ipodkit_ipod *ipod, uint64_t id, const uint64_t *dbids,
                                             size_t count, size_t *out_added);
 IPODKIT_API int ipodkit_playlist_remove_tracks(const ipodkit_ipod *ipod, uint64_t id, const uint64_t *dbids,
                                                size_t count, size_t *out_removed);
 
-/* ------------------------------------------------------------------ listas inteligentes
- * Reglas escritas como texto ("<campo> <operación> <valor>", sin importar mayúsculas ni tildes):
- *   texto:   titulo album artista artista-album genero compositor comentario clase
- *            es | no-es | contiene | no-contiene | empieza | no-empieza | termina | no-termina
- *   números: anio pista disco bitrate frecuencia tamano(MB) bytes duracion(s) duracion-ms
- *            reproducciones saltos estrellas(0-5) valoracion(0-100)
- *            = | != | > | >= | < | <= | entre A y B | fuera-de A y B
- *   fechas:  anadida modificada escuchada saltada
- *            en-los-ultimos N dias|semanas|meses | no-en-los-ultimos ... |
- *            antes AAAA-MM-DD | despues AAAA-MM-DD | entre F y F | fuera-de F y F
- *   otras:   recopilatorio | no-recopilatorio | tipo es|no-es musica,audiolibro,podcast |
- *            en-lista <lista> | no-en-lista <lista>
- * Límite: "N canciones|minutos|horas|mb|gb [orden]", orden: azar titulo album artista genero
- *   recientes antiguas mas-escuchadas menos-escuchadas escuchadas-hace-poco
- *   escuchadas-hace-mucho mejor-valoradas peor-valoradas.
- * Las canciones se calculan al crear o cambiar la lista; ipodkit_smart_refresh las recalcula. */
+/* ------------------------------------------------------------------ smart playlists
+ * Rules are written as text ("<field> <operator> <value>", keywords are case-insensitive):
+ *   text:    title album artist album-artist genre composer comment file-kind
+ *            is | is-not | contains | does-not-contain | starts-with |
+ *            does-not-start-with | ends-with | does-not-end-with
+ *   numbers: year track disc bitrate sample-rate size(MB) bytes duration(s) duration-ms
+ *            plays skips stars(0-5) rating(0-100)
+ *            = | != | > | >= | < | <= | between A and B | not-between A and B
+ *   dates:   added modified last-played last-skipped
+ *            in-the-last N days|weeks|months | not-in-the-last ... |
+ *            before YYYY-MM-DD | after YYYY-MM-DD | between D and D | not-between D and D
+ *   other:   compilation | not-compilation | kind is|is-not music,audiobook,podcast |
+ *            in-playlist <playlist> | not-in-playlist <playlist>
+ * Examples: "artist contains Uematsu", "stars >= 4", "added in-the-last 30 days".
+ * Limit: "N songs|minutes|hours|mb|gb [order]", order: random title album artist genre
+ *   most-recently-added least-recently-added most-played least-played most-recently-played
+ *   least-recently-played highest-rated lowest-rated; e.g. "25 songs most-played".
+ * Tracks are computed when the playlist is created or changed; ipodkit_smart_refresh
+ * recomputes them. */
 
 IPODKIT_API int ipodkit_smart_create(const ipodkit_ipod *ipod, const char *name, const char *const *rules, size_t count,
                                      bool match_any, const char *limit, uint64_t *out_id);
 IPODKIT_API int ipodkit_smart_set_rules(const ipodkit_ipod *ipod, uint64_t id, const char *const *rules, size_t count,
                                         bool match_any, const char *limit, size_t *out_count);
-/* Reglas como texto, una por línea. Liberar con ipodkit_string_free. */
+/* The rules as text, one per line. Free with ipodkit_string_free. */
 IPODKIT_API int ipodkit_smart_describe(const ipodkit_ipod *ipod, uint64_t id, char **out);
 IPODKIT_API int ipodkit_smart_refresh(const ipodkit_ipod *ipod, size_t *out_lists);
 
-/* ------------------------------------------------------------------ revisar y reparar */
+/* ------------------------------------------------------------------ check and repair */
 
-#define IPODKIT_PROBLEM_BAD_SIGNATURE 1     /* firmas no válidas */
-#define IPODKIT_PROBLEM_ORPHAN_AUDIO 2      /* audio que no es de ninguna canción (path) */
-#define IPODKIT_PROBLEM_MISSING_AUDIO 3     /* canción sin su archivo (dbid, path) */
-#define IPODKIT_PROBLEM_UNUSED_ARTWORK 4    /* portada que no usa ninguna canción */
-#define IPODKIT_PROBLEM_BROKEN_ARTWORK 5    /* canción con una portada que no existe (dbid) */
-#define IPODKIT_PROBLEM_PLAYLIST_DANGLING 6 /* lista con canciones que ya no existen */
-#define IPODKIT_PROBLEM_PLAYLIST_HIDDEN 7   /* lista que el iPod no muestra */
-#define IPODKIT_PROBLEM_ALBUM_COUNT 8       /* recuento de canciones de un álbum mal */
-#define IPODKIT_PROBLEM_TRACK_MISMATCH 9    /* canción en una base y no en la otra (dbid) */
-#define IPODKIT_PROBLEM_BROKEN_REFERENCE 10 /* referencias rotas dentro de la base */
-#define IPODKIT_PROBLEM_SQLITE_CORRUPT 11   /* base SQLite dañada */
+#define IPODKIT_PROBLEM_BAD_SIGNATURE 1     /* invalid signatures */
+#define IPODKIT_PROBLEM_ORPHAN_AUDIO 2      /* audio file that belongs to no track (path) */
+#define IPODKIT_PROBLEM_MISSING_AUDIO 3     /* track without its audio file (dbid, path) */
+#define IPODKIT_PROBLEM_UNUSED_ARTWORK 4    /* artwork no track uses */
+#define IPODKIT_PROBLEM_BROKEN_ARTWORK 5    /* track pointing to artwork that does not exist (dbid) */
+#define IPODKIT_PROBLEM_PLAYLIST_DANGLING 6 /* playlist with tracks that no longer exist */
+#define IPODKIT_PROBLEM_PLAYLIST_HIDDEN 7   /* playlist the iPod does not show */
+#define IPODKIT_PROBLEM_ALBUM_COUNT 8       /* wrong track count for an album */
+#define IPODKIT_PROBLEM_TRACK_MISMATCH 9    /* track in one database but not the other (dbid) */
+#define IPODKIT_PROBLEM_BROKEN_REFERENCE 10 /* broken references inside the database */
+#define IPODKIT_PROBLEM_SQLITE_CORRUPT 11   /* damaged SQLite database */
 
 typedef struct ipodkit_problem {
     int kind;                 /* IPODKIT_PROBLEM_* */
-    const char *description;  /* en español, para mostrar */
-    bool fixable;             /* lo arregla ipodkit_repair sin opciones */
-    bool fixable_with_option; /* lo arregla con orphans o remove_missing */
-    uint64_t dbid;            /* 0 si no aplica */
-    const char *path;         /* NULL si no aplica */
+    const char *description;  /* human-readable, for display */
+    bool fixable;             /* ipodkit_repair fixes it with no options */
+    bool fixable_with_option; /* fixed with orphans or remove_missing */
+    uint64_t dbid;            /* 0 if not applicable */
+    const char *path;         /* NULL if not applicable */
 } ipodkit_problem;
 
 typedef struct ipodkit_problems ipodkit_problems;
 
-/* Revisa la biblioteca (solo lee). */
+/* Checks the library (read-only). */
 IPODKIT_API int ipodkit_check(const ipodkit_ipod *ipod, ipodkit_problems **out);
 IPODKIT_API size_t ipodkit_problems_count(const ipodkit_problems *list);
 IPODKIT_API int ipodkit_problems_get(const ipodkit_problems *list, size_t index, ipodkit_problem *out);
 IPODKIT_API void ipodkit_problems_free(ipodkit_problems *list);
 
-#define IPODKIT_ORPHANS_KEEP 0   /* dejar el audio huérfano */
-#define IPODKIT_ORPHANS_DELETE 1 /* borrarlo */
-#define IPODKIT_ORPHANS_ADOPT 2  /* añadirlo a la biblioteca (MP3/AAC) */
+#define IPODKIT_ORPHANS_KEEP 0   /* leave orphan audio alone */
+#define IPODKIT_ORPHANS_DELETE 1 /* delete it */
+#define IPODKIT_ORPHANS_ADOPT 2  /* add it to the library (MP3/AAC) */
 
-/* Repara lo que se pueda, todo de una vez (si algo falla, el iPod queda como estaba).
- * Siempre: firmas, portadas sin usar o rotas, listas con canciones que no existen o que
- * el iPod no muestra, recuentos de álbumes. Según opciones: audio huérfano y canciones
- * sin audio. fixed y remaining pueden ser NULL. */
+/* Repairs whatever it can, all at once (if something fails, the iPod is left as it was).
+ * Always: signatures, unused or broken artwork, playlists with missing tracks or that the
+ * iPod does not show, album track counts. Depending on the options: orphan audio and tracks
+ * without audio. fixed and remaining may be NULL. */
 IPODKIT_API int ipodkit_repair(const ipodkit_ipod *ipod, int orphans, bool remove_missing, size_t *fixed,
                                ipodkit_problems **remaining);
 
-/* ------------------------------------------------------------------ unidad (Windows) */
+/* ------------------------------------------------------------------ drive (Windows) */
 
-/* Expulsa la unidad (p. ej. "F:\\") y espera hasta timeout_ms a que desaparezca.
- * Falla si algún programa tiene archivos abiertos en ella. */
+/* Ejects the drive (e.g. "F:\\") and waits up to timeout_ms for it to disappear.
+ * Fails if any program has files open on it. */
 IPODKIT_API int ipodkit_eject(const char *root, uint32_t timeout_ms);
 
-/* Vuelve a montar una unidad expulsada sin desconectarla y espera hasta timeout_ms. */
+/* Remounts an ejected drive without unplugging it and waits up to timeout_ms. */
 IPODKIT_API int ipodkit_mount(const char *root, uint32_t timeout_ms);
 
 #ifdef __cplusplus

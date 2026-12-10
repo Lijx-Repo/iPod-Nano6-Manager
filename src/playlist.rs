@@ -1,14 +1,14 @@
-//! Listas de reproducción normales (no inteligentes) de un iPod nano 6G.
+//! Regular (non-smart) playlists of an iPod nano 6G.
 //!
-//! Cada lista existe en dos sitios con el mismo identificador:
-//! - iTunesCDB: un mhyp en los mhsd 2/3 (los que haya), con un mhod 1 (nombre),
-//!   los mhod 100/102 de ajustes (copiados de la lista principal, como hace libgpod)
-//!   y un mhip por canción;
-//! - Library.itdb: una fila de `container` (pid = id del mhyp) y sus canciones en
-//!   `item_to_container`, con `physical_order` correlativo desde 0.
+//! Each playlist lives in two places with the same id:
+//! - iTunesCDB: an mhyp in mhsd 2/3 (whichever exist), with an mhod 1 (name), the
+//!   settings mhods 100/102 (copied from the master playlist, as libgpod does) and one
+//!   mhip per song;
+//! - Library.itdb: a `container` row (pid = mhyp id) and its songs in
+//!   `item_to_container`, with `physical_order` numbered consecutively from 0.
 //!
-//! La lista principal no se puede modificar. Las inteligentes (ver [`crate::smart`]) se
-//! pueden renombrar y borrar, pero sus canciones las deciden sus reglas.
+//! The master playlist cannot be modified. Smart playlists (see [`crate::smart`]) can be
+//! renamed and deleted, but their songs are decided by their rules.
 
 use crate::add::{
     dataset_list, hu32, hu64, mhod_string, mhod_type, now_unix, random_u64, set_u32, set_u64, set_u8, sort_key, CF_EPOCH,
@@ -19,20 +19,20 @@ use crate::{fmt_err, Error, Ipod, Result};
 use rusqlite::{params, Connection, Transaction};
 use std::collections::{HashMap, HashSet};
 
-/// Una lista tal como la ve el usuario.
+/// A playlist as the user sees it.
 #[derive(Debug, Clone)]
 pub struct PlaylistSummary {
     pub id: u64,
     pub name: String,
     pub is_master: bool,
     pub is_smart: bool,
-    /// Canciones de la lista, en orden, por su dbid (= `item.pid`).
+    /// Songs in the playlist, in order, by dbid (= `item.pid`).
     pub tracks: Vec<u64>,
 }
 
-/// mhsd donde viven las listas normales.
+/// mhsds where regular playlists live.
 pub(crate) const PLAYLIST_SETS: [u32; 2] = [2, 3];
-/// Orden "manual" (el de la propia lista).
+/// "Manual" sort order (the playlist's own order).
 pub(crate) const SORT_MANUAL: u32 = 1;
 
 fn is_master(p: &Chunk) -> bool {
@@ -43,7 +43,7 @@ pub(crate) fn is_smart(p: &Chunk) -> bool {
     p.children().iter().any(|c| &c.tag == b"mhod" && matches!(mhod_type(c), 50 | 51))
 }
 
-/// Mayor id de objeto (mhit/mhia/mhii/mhip) y mayor posición de mhip, para numerar los nuevos.
+/// Highest object id (mhit/mhia/mhii/mhip) and highest mhip position, to number new ones.
 pub(crate) fn scan_ids(db: &DbFile) -> (u32, u32) {
     let (mut max_id, mut max_pos) = (0u32, 0u32);
     for sd in &db.datasets {
@@ -72,7 +72,7 @@ pub(crate) fn scan_ids(db: &DbFile) -> (u32, u32) {
     (max_id, max_pos)
 }
 
-/// Fabrica mhips (entradas de lista) para canciones, con ids y posiciones nuevos.
+/// Builds mhips (playlist entries) for songs, with new ids and positions.
 pub(crate) struct MhipMaker {
     template: Chunk,
     track_ids: HashMap<u64, u32>,
@@ -83,7 +83,7 @@ pub(crate) struct MhipMaker {
 
 impl MhipMaker {
     pub(crate) fn new(db: &DbFile, mac: u32) -> Result<Self> {
-        // dbid -> id de mhit
+        // dbid -> mhit id
         let track_ids: HashMap<u64, u32> = db
             .datasets
             .iter()
@@ -91,7 +91,7 @@ impl MhipMaker {
             .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
             .map(|t| (hu64(t, 0x70), hu32(t, 0x10)))
             .collect();
-        // Plantilla de mhip: uno de la lista principal.
+        // mhip template: one from the master playlist.
         let template = db
             .datasets
             .iter()
@@ -99,14 +99,14 @@ impl MhipMaker {
             .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
             .filter(|p| is_master(p))
             .find_map(|p| p.children().iter().find(|c| &c.tag == b"mhip").cloned())
-            .ok_or_else(|| Error::Format("la lista principal no tiene canciones que sirvan de modelo".into()))?;
+            .ok_or_else(|| Error::Format("the master playlist has no songs to use as a template".into()))?;
         let (next_id, next_pos) = scan_ids(db);
         Ok(MhipMaker { template, track_ids, next_id, next_pos, mac })
     }
 
-    /// Id de mhit de una canción.
+    /// mhit id of a song.
     pub(crate) fn track_id(&self, dbid: u64) -> Result<u32> {
-        self.track_ids.get(&dbid).copied().ok_or_else(|| Error::NotFound(format!("canción con dbid {dbid:#x}")))
+        self.track_ids.get(&dbid).copied().ok_or_else(|| Error::NotFound(format!("song with dbid {dbid:#x}")))
     }
 
     pub(crate) fn make(&mut self, dbid: u64) -> Result<Chunk> {
@@ -129,16 +129,16 @@ impl MhipMaker {
     }
 }
 
-/// Copias (una por mhsd 2/3) de una lista normal; error si no existe o no se puede modificar.
+/// Copies (one per mhsd 2/3) of a regular playlist; fails if it does not exist or cannot be modified.
 fn user_lists(db: &mut DbFile, id: u64) -> Result<Vec<&mut Chunk>> {
     let lists = any_lists(db, id)?;
     if lists.iter().any(|p| is_smart(p)) {
-        return fmt_err("es una lista inteligente: sus canciones las deciden sus reglas");
+        return fmt_err("this is a smart playlist: its songs are decided by its rules");
     }
     Ok(lists)
 }
 
-/// Copias (una por mhsd 2/3) de una lista normal o inteligente; error si no existe o es la principal.
+/// Copies (one per mhsd 2/3) of a regular or smart playlist; fails if it does not exist or is the master.
 pub(crate) fn any_lists(db: &mut DbFile, id: u64) -> Result<Vec<&mut Chunk>> {
     let mut found = Vec::new();
     for sd in db.datasets.iter_mut().filter(|d| PLAYLIST_SETS.contains(&d.header_u32(12).unwrap_or(0))) {
@@ -149,22 +149,22 @@ pub(crate) fn any_lists(db: &mut DbFile, id: u64) -> Result<Vec<&mut Chunk>> {
         }
     }
     if found.is_empty() {
-        return Err(Error::NotFound(format!("lista {id:#x}")));
+        return Err(Error::NotFound(format!("playlist {id:#x}")));
     }
     if found.iter().any(|p| is_master(p)) {
-        return fmt_err("la lista principal no se puede modificar");
+        return fmt_err("the master playlist cannot be modified");
     }
     Ok(found)
 }
 
-/// Fecha actual en los dos formatos: (Mac 1904 para iTunesCDB, Core Foundation 2001 para SQLite).
+/// Current date in both formats: (Mac 1904 for iTunesCDB, Core Foundation 2001 for SQLite).
 pub(crate) fn now_dates() -> (u32, i64) {
     let now = now_unix();
     (crate::itunesdb::unix_to_mac(now), now - CF_EPOCH)
 }
 
 impl Ipod {
-    /// Todas las listas: principal, normales e inteligentes.
+    /// Every playlist: master, regular and smart.
     pub fn playlists(&self) -> Result<Vec<PlaylistSummary>> {
         let db = self.database()?;
         let dbid: HashMap<u32, u64> = db.tracks.iter().map(|t| (t.id, t.dbid)).collect();
@@ -172,7 +172,7 @@ impl Ipod {
         let mut out = Vec::new();
         for p in db.playlists.iter().chain(&db.podcast_playlists).chain(&db.smart_playlists) {
             if !seen.insert(p.id) {
-                continue; // la misma lista en mhsd 2 y 3
+                continue; // the same playlist in mhsd 2 and 3
             }
             out.push(PlaylistSummary {
                 id: p.id,
@@ -185,7 +185,7 @@ impl Ipod {
         Ok(out)
     }
 
-    /// Busca una lista por id (decimal o 0x…) o por nombre exacto (sin distinguir mayúsculas).
+    /// Finds a playlist by id (decimal or 0x…) or by exact name (case-insensitive).
     pub fn find_playlist(&self, query: &str) -> Result<PlaylistSummary> {
         let all = self.playlists()?;
         let q = query.trim();
@@ -200,18 +200,18 @@ impl Ipod {
         }
         let matches: Vec<&PlaylistSummary> = all.iter().filter(|p| p.name.to_lowercase() == q.to_lowercase()).collect();
         match matches.len() {
-            0 => Err(Error::NotFound(format!("lista '{q}'"))),
+            0 => Err(Error::NotFound(format!("playlist '{q}'"))),
             1 => Ok(matches[0].clone()),
-            n => fmt_err(format!("hay {n} listas llamadas '{q}': indica su id")),
+            n => fmt_err(format!("there are {n} playlists named '{q}': give its id")),
         }
     }
 
-    /// Crea una lista vacía y devuelve su id.
+    /// Creates an empty playlist and returns its id.
     pub fn create_playlist(&self, name: &str, rnd: &[u8; 23]) -> Result<u64> {
         self.create_list(name, Vec::new(), &[], rnd)
     }
 
-    /// Crea una lista con mhods adicionales (p. ej. las reglas de una inteligente) y canciones.
+    /// Creates a playlist with extra mhods (e.g. the rules of a smart playlist) and songs.
     pub(crate) fn create_list(&self, name: &str, extra: Vec<Chunk>, dbids: &[u64], rnd: &[u8; 23]) -> Result<u64> {
         let name = check_name(name)?;
         let mut db = self.read_db()?;
@@ -233,7 +233,7 @@ impl Ipod {
             }
         }
         let id = loop {
-            let v = random_u64() & 0x7FFF_FFFF_FFFF_FFFF; // positivo en SQLite
+            let v = random_u64() & 0x7FFF_FFFF_FFFF_FFFF; // positive in SQLite
             if v != 0 && !used.contains(&v) {
                 break v;
             }
@@ -244,12 +244,12 @@ impl Ipod {
             let Some(lists) = dataset_list(&mut db, kind) else { continue };
             let Some(master) = lists.iter().find(|p| is_master(p)) else { continue };
             let mut p = Chunk { tag: *b"mhyp", header: master.header.clone(), body: Body::Children(Vec::new()) };
-            set_u8(&mut p, 0x14, 0); // no es la principal
-            set_u32(&mut p, 0x18, mac); // creada
+            set_u8(&mut p, 0x14, 0); // not the master
+            set_u32(&mut p, 0x18, mac); // created
             set_u64(&mut p, 0x1C, id);
             set_u32(&mut p, 0x2C, SORT_MANUAL);
-            set_u32(&mut p, 0x50, 0); // sin tipo especial
-            set_u32(&mut p, 0x58, mac); // modificada
+            set_u32(&mut p, 0x50, 0); // no special kind
+            set_u32(&mut p, 0x58, mac); // modified
             let mut ch = vec![mhod_string(1, name)];
             ch.extend(master.children().iter().filter(|c| &c.tag == b"mhod" && matches!(mhod_type(c), 100 | 102)).cloned());
             ch.extend(extra.iter().cloned());
@@ -259,7 +259,7 @@ impl Ipod {
             created += 1;
         }
         if created == 0 {
-            return fmt_err("no se encuentra la lista principal en iTunesCDB");
+            return fmt_err("master playlist not found in iTunesCDB");
         }
 
         self.with_library(|tx| {
@@ -279,7 +279,7 @@ impl Ipod {
             }
             renumber_names(tx)
         })?;
-        // Ajustes de reproducción: iTunes pone una fila por lista y el iPod no muestra las que no la tienen.
+        // Playback settings: iTunes adds one row per playlist and the iPod hides playlists without one.
         self.dynamic()?.execute(
             "INSERT OR REPLACE INTO container_ui (container_pid, play_order, is_reversed, album_field_order, repeat_mode,
                 shuffle_items, has_been_shuffled)
@@ -290,7 +290,7 @@ impl Ipod {
         Ok(id)
     }
 
-    /// Cambia el nombre de una lista.
+    /// Renames a playlist.
     pub fn rename_playlist(&self, id: u64, name: &str, rnd: &[u8; 23]) -> Result<()> {
         let name = check_name(name)?;
         let mut db = self.read_db()?;
@@ -310,10 +310,10 @@ impl Ipod {
         self.write_db(&db, rnd)
     }
 
-    /// Borra una lista (las canciones siguen en el iPod).
+    /// Deletes a playlist (its songs stay on the iPod).
     pub fn delete_playlist(&self, id: u64, rnd: &[u8; 23]) -> Result<()> {
         let mut db = self.read_db()?;
-        any_lists(&mut db, id)?; // comprueba que existe y se puede borrar
+        any_lists(&mut db, id)?; // checks that it exists and can be deleted
         for kind in PLAYLIST_SETS {
             if let Some(lists) = dataset_list(&mut db, kind) {
                 lists.retain(|p| !(&p.tag == b"mhyp" && hu64(p, 0x1C) == id));
@@ -329,8 +329,8 @@ impl Ipod {
         self.write_db(&db, rnd)
     }
 
-    /// Añade canciones (por dbid) al final de una lista. Las que ya estaban se saltan.
-    /// Devuelve cuántas se han añadido.
+    /// Appends songs (by dbid) to a playlist. Songs already in it are skipped.
+    /// Returns how many were added.
     pub fn add_to_playlist(&self, id: u64, dbids: &[u64], rnd: &[u8; 23]) -> Result<usize> {
         let mut db = self.read_db()?;
         let (mac, cf) = now_dates();
@@ -379,7 +379,7 @@ impl Ipod {
         Ok(new_dbids.len())
     }
 
-    /// Quita canciones (por dbid) de una lista; no las borra del iPod. Devuelve cuántas se han quitado.
+    /// Removes songs (by dbid) from a playlist; does not delete them from the iPod. Returns how many were removed.
     pub fn remove_from_playlist(&self, id: u64, dbids: &[u64], rnd: &[u8; 23]) -> Result<usize> {
         let mut db = self.read_db()?;
         let (mac, cf) = now_dates();
@@ -435,12 +435,12 @@ impl Ipod {
 fn check_name(name: &str) -> Result<&str> {
     let n = name.trim();
     if n.is_empty() {
-        return fmt_err("el nombre de la lista no puede estar vacío");
+        return fmt_err("the playlist name cannot be empty");
     }
     Ok(n)
 }
 
-/// `container.name_order`: la lista principal primero (100) y el resto por nombre (200, 300…), como iTunes.
+/// `container.name_order`: the master playlist first (100) and the rest by name (200, 300…), as iTunes does.
 fn renumber_names(tx: &Transaction) -> Result<()> {
     let master: i64 = tx.query_row("SELECT primary_container_pid FROM db_info", [], |r| r.get(0))?;
     let mut rows: Vec<(i64, String)> = tx
@@ -455,7 +455,7 @@ fn renumber_names(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-/// `item_to_container.physical_order` correlativo desde 0, conservando el orden.
+/// Renumbers `item_to_container.physical_order` consecutively from 0, keeping the order.
 pub(crate) fn renumber_items(tx: &Transaction, container: i64) -> Result<()> {
     let rows: Vec<i64> = tx
         .prepare("SELECT rowid FROM item_to_container WHERE container_pid = ? ORDER BY physical_order, rowid")?

@@ -1,4 +1,4 @@
-//! Lectura little-endian con comprobación de límites.
+//! Little-endian reading with bounds checking.
 
 use crate::{fmt_err, Result};
 
@@ -16,7 +16,7 @@ impl<'a> Reader<'a> {
         match off.checked_add(len) {
             Some(end) if end <= self.buf.len() => Ok(&self.buf[off..end]),
             _ => fmt_err(format!(
-                "lectura fuera de límites: {off:#x}+{len} (tamaño {:#x})",
+                "out-of-bounds read: {off:#x}+{len} (size {:#x})",
                 self.buf.len()
             )),
         }
@@ -38,7 +38,7 @@ impl<'a> Reader<'a> {
         Ok(self.slice(off, 4)?.try_into().unwrap())
     }
 
-    /// Lee un campo que sólo existe si la cabecera es lo bastante larga.
+    /// Reads a field that only exists if the header is long enough.
     pub fn u32_if(&self, off: usize, header_len: usize) -> Result<u32> {
         if off + 4 <= header_len {
             self.u32(off)

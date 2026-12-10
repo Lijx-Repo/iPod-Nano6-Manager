@@ -1,8 +1,8 @@
-//! Editar los datos de una canción que ya está en el iPod: textos, números y portada.
+//! Editing the data of a track already on the iPod: text, numbers and artwork.
 //!
-//! Se conserva todo lo demás (archivo, reproducciones, valoración, listas). Si cambia el
-//! álbum, el artista, el compositor o el género, se usan o crean los nuevos igual que al
-//! añadir una canción, y los antiguos se quitan si se quedan sin canciones.
+//! Everything else is kept (file, play counts, rating, playlists). If the album, artist,
+//! composer or genre changes, the new ones are reused or created just as when adding a
+//! track, and the old ones are removed if no tracks are left using them.
 
 use crate::add::{
     child_text, dataset_list, entity, find_or_create_album_artist, genre, hu32, hu64, mhod_string, mhod_type, now_unix,
@@ -19,8 +19,8 @@ use crate::{fmt_err, Error, Ipod, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
 
-/// Cambios a aplicar. `None` deja el campo como está; en los textos opcionales,
-/// `Some(None)` (o `Some(Some(""))`) lo borra.
+/// Changes to apply. `None` leaves the field as is; for optional text fields,
+/// `Some(None)` (or `Some(Some(""))`) clears it.
 #[derive(Debug, Clone, Default)]
 pub struct TrackEdit {
     pub title: Option<String>,
@@ -35,19 +35,19 @@ pub struct TrackEdit {
     pub track_count: Option<u32>,
     pub disc_number: Option<u32>,
     pub disc_count: Option<u32>,
-    /// `Some(Some(imagen))`: nueva portada (JPEG/PNG); `Some(None)`: quitar la portada.
+    /// `Some(Some(image))`: new artwork (JPEG/PNG); `Some(None)`: remove the artwork.
     pub artwork: Option<Option<Vec<u8>>>,
-    /// Pasarla a música, audiolibro o podcast.
+    /// Turn it into music, an audiobook or a podcast.
     pub media_kind: Option<MediaKind>,
 }
 
-/// Datos editables de una canción.
+/// Editable data of a track.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrackTags {
     pub title: String,
     pub artist: Option<String>,
     pub album: Option<String>,
-    /// Artista del álbum tal como está guardado (mhod 22); si falta, se usa el de la pista.
+    /// Album artist as stored (mhod 22); if missing, the track artist is used.
     pub album_artist: Option<String>,
     pub genre: Option<String>,
     pub composer: Option<String>,
@@ -101,28 +101,28 @@ impl TrackTags {
         }
     }
 
-    /// Artista del álbum efectivo: el del álbum o, si no hay, el de la pista.
+    /// Effective album artist: the album's, or the track artist if there is none.
     pub fn effective_album_artist(&self) -> &str {
         self.album_artist.as_deref().or(self.artist.as_deref()).unwrap_or("")
     }
 }
 
-/// Resultado de una edición.
+/// Result of an edit.
 #[derive(Debug, Clone, Default)]
 pub struct EditedTrack {
     pub before: TrackTags,
     pub after: TrackTags,
-    /// Nueva portada: (id de imagen, reutilizada).
+    /// New artwork: (image id, reused).
     pub artwork: Option<(u32, bool)>,
-    /// Imagen quitada porque ya no la usaba ninguna canción.
+    /// Image removed because no track used it any more.
     pub artwork_removed: Option<u32>,
     pub album_removed: bool,
     pub artist_removed: bool,
 }
 
-/// Sustituye, añade o quita (con `None` o texto vacío) el mhod de texto `kind` de un mhit.
+/// Replaces, adds or removes (with `None` or empty text) the text mhod `kind` of an mhit.
 fn set_text(t: &mut Chunk, kind: u32, v: Option<&str>) {
-    let ch = t.children_mut().expect("mhit con hijos");
+    let ch = t.children_mut().expect("mhit has children");
     let pos = ch.iter().position(|c| &c.tag == b"mhod" && mhod_type(c) == kind);
     match (pos, v.filter(|s| !s.is_empty())) {
         (Some(i), Some(s)) => ch[i] = mhod_string(kind, s),
@@ -135,43 +135,43 @@ fn set_text(t: &mut Chunk, kind: u32, v: Option<&str>) {
 }
 
 impl Ipod {
-    /// Datos editables actuales de una canción.
+    /// Current editable data of a track.
     pub fn track_tags(&self, dbid: u64) -> Result<TrackTags> {
         let mut db = DbFile::parse(&std::fs::read(self.itunesdb_path()?)?)?;
-        let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no hay lista de canciones".into()))?;
+        let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no track list".into()))?;
         let t = tracks
             .iter()
             .find(|t| hu64(t, 0x70) == dbid)
-            .ok_or_else(|| Error::NotFound(format!("canción con dbid {dbid:#x}")))?;
+            .ok_or_else(|| Error::NotFound(format!("track with dbid {dbid:#x}")))?;
         Ok(TrackTags::from_mhit(t))
     }
 
-    /// Cambia los datos de la canción con este `dbid` (= `item.pid`).
+    /// Changes the data of the track with this `dbid` (= `item.pid`).
     pub fn edit_track(&self, dbid: u64, edit: &TrackEdit, rnd: &[u8; 23]) -> Result<EditedTrack> {
         let uuid = self.hashab_uuid()?;
         let db_path = self.itunesdb_path()?;
         let mut db = DbFile::parse(&std::fs::read(&db_path)?)?;
         let now = now_unix();
 
-        let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no hay lista de canciones".into()))?;
+        let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no track list".into()))?;
         let idx = tracks
             .iter()
             .position(|t| hu64(t, 0x70) == dbid)
-            .ok_or_else(|| Error::NotFound(format!("canción con dbid {dbid:#x}")))?;
+            .ok_or_else(|| Error::NotFound(format!("track with dbid {dbid:#x}")))?;
         let before = TrackTags::from_mhit(&tracks[idx]);
         let (old_album_id, old_artist_id, old_art) = (hu32(&tracks[idx], 0x120), hu32(&tracks[idx], 0x1E0), hu32(&tracks[idx], 0x160));
         let after = before.apply(edit);
         if after.title.is_empty() {
-            return fmt_err("el título no puede quedar vacío");
+            return fmt_err("the title cannot be empty");
         }
         let mut out = EditedTrack { before: before.clone(), after: after.clone(), ..Default::default() };
         if after == before && edit.artwork.is_none() {
-            return Ok(out); // nada que cambiar
+            return Ok(out); // nothing to change
         }
 
-        // --- álbum y artista de álbum ---
+        // --- album and album artist ---
         let is_podcast = |k: MediaKind| k == MediaKind::Podcast;
-        // Pasar a podcast o dejar de serlo también cambia de álbum (ver find_or_create_album_artist).
+        // Becoming a podcast or ceasing to be one also changes the album (see find_or_create_album_artist).
         let mut album_changed = after.album != before.album
             || after.effective_album_artist() != before.effective_album_artist()
             || is_podcast(after.media_kind) != is_podcast(before.media_kind);
@@ -206,7 +206,7 @@ impl Ipod {
                     next_id
                 },
                 &mut || loop {
-                    let v = random_u64() & 0x7FFF_FFFF_FFFF_FFFF; // positivo en SQLite
+                    let v = random_u64() & 0x7FFF_FFFF_FFFF_FFFF; // positive in SQLite
                     if v != 0 && used.insert(v) {
                         break v;
                     }
@@ -215,21 +215,21 @@ impl Ipod {
             album_id = r.album.map(|a| a.0).unwrap_or(0);
             artist_id = r.artist.map(|a| a.0).unwrap_or(0);
             if album_id == old_album_id && artist_id == old_artist_id {
-                // Sigue en el mismo álbum (p. ej. era la única pista y cambió de tipo).
+                // Still in the same album (e.g. it was the only track and its kind changed).
                 album_changed = false;
             } else {
                 aa = Some(r);
             }
         }
 
-        // --- portada ---
+        // --- artwork ---
         let artdb_path = self.artwork_dir().join("ArtworkDB");
         let mut art: Option<ArtworkDb> = None;
-        let mut new_art: Option<(u32, u32)> = None; // (id, tamaño original)
+        let mut new_art: Option<(u32, u32)> = None; // (id, original size)
         if let Some(change) = &edit.artwork {
             if !artdb_path.exists() {
                 if change.is_some() {
-                    return fmt_err("este iPod no tiene ArtworkDB: no se puede poner portada");
+                    return fmt_err("this iPod has no ArtworkDB: cannot set artwork");
                 }
             } else {
                 let mut a = ArtworkDb::parse(&std::fs::read(&artdb_path)?)?;
@@ -320,7 +320,7 @@ impl Ipod {
                 |r| Ok(Refs { album: r.get(0)?, artist: r.get(1)?, track_artist: r.get(2)?, composer: r.get(3)?, genre: r.get(4)? }),
             )
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("la canción {pid} en Library.itdb")))?;
+            .ok_or_else(|| Error::NotFound(format!("track {pid} in Library.itdb")))?;
         let mut gone = Refs::default();
 
         if after.title != before.title {
@@ -426,7 +426,7 @@ impl Ipod {
         tx.commit()?;
         drop(lib);
 
-        // --- ArtworkDB e iTunesCDB (Locations.itdb no cambia: su .cbk sigue valiendo) ---
+        // --- ArtworkDB and iTunesCDB (Locations.itdb does not change: its .cbk stays valid) ---
         if let Some(a) = &art {
             std::fs::write(&artdb_path, a.to_bytes())?;
         }

@@ -2,8 +2,12 @@
 name = "ipodkit"
 version = "0.1.0"
 edition = "2021"
-description = "Leer (y en el futuro escribir) la biblioteca musical de iPods clásicos y nano sin iTunes"
-license = "MIT OR Apache-2.0"
+description = "Read and write the music library of an iPod nano 6G without iTunes (Rust library, C API and command-line tools)"
+license = "MIT"
+repository = "https://github.com/tinaut1986/ipodkit"
+readme = "README.md"
+keywords = ["ipod", "itunesdb", "music", "hashab"]
+categories = ["multimedia::audio", "filesystem"]
 
 [lib]
 name = "ipodkit"

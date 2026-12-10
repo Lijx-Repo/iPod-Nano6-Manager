@@ -1,8 +1,8 @@
-//! Añadir canciones a un iPod nano 6G (iTunesCDB + bases SQLite + archivo de audio).
+//! Adding tracks to an iPod nano 6G (iTunesCDB + SQLite databases + audio file).
 //!
-//! Las dos bases se mantienen coherentes: el `dbid` del mhit es el `pid` de `item`.
-//! Lo que no sabemos interpretar se copia de una canción existente del mismo tipo
-//! (plantilla), con sus estadísticas, carátula y datos gapless reiniciados.
+//! Both databases are kept consistent: the mhit's `dbid` is the `item` `pid`.
+//! Whatever we do not know how to interpret is copied from an existing track of the same
+//! kind (the template), with its statistics, artwork and gapless data reset.
 
 use crate::audio::{AudioKind, MediaKind, TrackInfo};
 use crate::tree::{Body, Chunk};
@@ -19,9 +19,9 @@ const LOCATION_TYPE_FILE: i64 = 0x4649_4C45; // 'FILE'
 pub struct AddedTrack {
     pub id: u32,
     pub pid: i64,
-    /// Imagen de portada asignada y si se ha reutilizado una existente.
+    /// Assigned artwork image and whether an existing one was reused.
     pub artwork: Option<(u32, bool)>,
-    /// Ruta relativa a `iPod_Control/Music`, p. ej. `F03/QWER.mp3`.
+    /// Path relative to `iPod_Control/Music`, e.g. `F03/QWER.mp3`.
     pub location: String,
 }
 
@@ -31,17 +31,17 @@ pub(crate) fn now_unix() -> i64 {
 
 pub(crate) fn random_u64() -> u64 {
     let mut b = [0u8; 8];
-    getrandom::getrandom(&mut b).expect("generador aleatorio del sistema");
+    getrandom::getrandom(&mut b).expect("system random number generator");
     u64::from_le_bytes(b)
 }
 
-/// Clave de ordenación sencilla. iTunes usa una ordenación propia; para las
-/// entradas existentes se respeta su orden y sólo se decide dónde va la nueva.
+/// Simple sort key. iTunes uses its own collation; existing entries keep their
+/// order and this only decides where the new one goes.
 pub(crate) fn sort_key(s: &str) -> String {
     s.to_lowercase()
 }
 
-// ---------- utilidades del árbol ----------
+// ---------- tree helpers ----------
 
 pub(crate) fn hu32(c: &Chunk, off: usize) -> u32 {
     c.header_u32(off).unwrap_or(0)
@@ -72,7 +72,7 @@ pub(crate) fn mhod_type(c: &Chunk) -> u32 {
     hu32(c, 12)
 }
 
-/// mhod de texto (UTF-16LE), con la misma subcabecera que escribe iTunes.
+/// Text mhod (UTF-16LE), with the same sub-header iTunes writes.
 pub(crate) fn mhod_string(kind: u32, s: &str) -> Chunk {
     let utf16: Vec<u8> = s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
     let mut header = vec![0u8; 24];
@@ -80,7 +80,7 @@ pub(crate) fn mhod_string(kind: u32, s: &str) -> Chunk {
     header[4..8].copy_from_slice(&24u32.to_le_bytes());
     header[12..16].copy_from_slice(&kind.to_le_bytes());
     let mut data = Vec::with_capacity(16 + utf16.len());
-    data.extend_from_slice(&1u32.to_le_bytes()); // codificación: UTF-16
+    data.extend_from_slice(&1u32.to_le_bytes()); // encoding: UTF-16
     data.extend_from_slice(&(utf16.len() as u32).to_le_bytes());
     data.extend_from_slice(&1u32.to_le_bytes());
     data.extend_from_slice(&0u32.to_le_bytes());
@@ -106,29 +106,29 @@ pub(crate) fn child_text(c: &Chunk, kind: u32) -> Option<String> {
     c.children().iter().find(|m| &m.tag == b"mhod" && mhod_type(m) == kind).and_then(mhod_text)
 }
 
-/// Lista (mhlt/mhlp/…) del primer mhsd del tipo dado.
+/// List (mhlt/mhlp/…) of the first mhsd of the given type.
 pub(crate) fn dataset_list(db: &mut DbFile, kind: u32) -> Option<&mut Vec<Chunk>> {
     let sd = db.datasets.iter_mut().find(|d| hu32(d, 12) == kind)?;
     let list = sd.children_mut()?.first_mut()?;
     list.children_mut()
 }
 
-// ---------- alta ----------
+// ---------- adding ----------
 
 impl Ipod {
-    /// Añade una canción a este iPod (o copia de iPod): copia el audio a
-    /// `iPod_Control/Music/Fxx/` y actualiza iTunesCDB, las bases SQLite y las firmas.
+    /// Adds a track to this iPod (or iPod copy): copies the audio to
+    /// `iPod_Control/Music/Fxx/` and updates iTunesCDB, the SQLite databases and the signatures.
     pub fn add_track(&self, audio: &Path, info: &TrackInfo, rnd: &[u8; 23]) -> Result<AddedTrack> {
         let uuid = self.hashab_uuid()?;
         let db_path = self.itunesdb_path()?;
         let mut db = DbFile::parse(&std::fs::read(&db_path)?)?;
         let size = std::fs::metadata(audio)?.len();
         if size > u32::MAX as u64 {
-            return fmt_err("archivo demasiado grande");
+            return fmt_err("file too large");
         }
         let now = now_unix();
 
-        // --- identificadores ---
+        // --- identifiers ---
         let mut max_id = 0u32;
         let mut pids_used = std::collections::HashSet::new();
         let mut max_mhip_pos = 0u32;
@@ -168,40 +168,40 @@ impl Ipod {
             v
         };
         let new_pid = |used: &mut std::collections::HashSet<u64>| loop {
-            let v = random_u64() & 0x7FFF_FFFF_FFFF_FFFF; // positivo en SQLite
+            let v = random_u64() & 0x7FFF_FFFF_FFFF_FFFF; // positive in SQLite
             if v != 0 && used.insert(v) {
                 return v;
             }
         };
 
         let track_id = new_id();
-        let track_id2 = new_id(); // campo 0x1F4 (en iTunes: id + 1)
+        let track_id2 = new_id(); // field 0x1F4 (in iTunes: id + 1)
         let track_pid = new_pid(&mut pids_used);
 
-        // --- plantilla: canción del mismo tipo, preferiblemente sin reproducir; si no hay
-        //     ninguna de ese tipo, cualquier canción de audio y se corrige lo que depende del tipo ---
+        // --- template: a track of the same kind, preferably unplayed; if there is none of
+        //     that kind, any audio track, fixing whatever depends on the kind ---
         let marker = info.kind.marker();
         let (template, same_type) = {
-            let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no hay lista de canciones".into()))?;
+            let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no track list".into()))?;
             let pick = |filter: &dyn Fn(&Chunk) -> bool| -> Option<Chunk> {
                 let c: Vec<&Chunk> = tracks.iter().filter(|t| filter(t)).collect();
                 c.iter().find(|t| hu32(t, 0x50) == 0).or(c.first()).map(|c| (*c).clone())
             };
-            // ALAC y AAC comparten marca: se distinguen por la descripción (mhod 6).
+            // ALAC and AAC share a marker: they are told apart by the description (mhod 6).
             let lossless = |t: &Chunk| child_text(t, 6).is_some_and(|s| s.contains("Lossless"));
             let alac = info.kind == AudioKind::Alac;
             match pick(&|t| hu32(t, 0x18) == marker && lossless(t) == alac) {
                 Some(t) => (t, true),
                 None => (
                     pick(&|t| hu32(t, 0xD0) == 1)
-                        .ok_or_else(|| Error::Format("no hay ninguna canción de audio que sirva de plantilla".into()))?,
+                        .ok_or_else(|| Error::Format("no audio track available to use as a template".into()))?,
                     false,
                 ),
             }
         };
         let template_pid = hu64(&template, 0x70) as i64;
-        // Descripción del tipo (mhod 6): la de la plantilla si es del mismo tipo; si no, en el
-        // idioma de la plantilla.
+        // Kind description (mhod 6): the template's if it is the same kind; otherwise, in the
+        // template's language (Spanish descriptions start with "Archivo").
         let template_kind = template.children().iter().find(|m| mhod_type(m) == 6).cloned();
         let kind_name: Option<String> = if same_type {
             None
@@ -210,14 +210,14 @@ impl Ipod {
             Some(info.kind.kind_name(spanish).to_owned())
         };
 
-        // --- carátula (si hay imagen y el iPod tiene ArtworkDB) ---
+        // --- artwork (if there is an image and the iPod has an ArtworkDB) ---
         let artdb_path = self.artwork_dir().join("ArtworkDB");
-        // (ArtworkDB modificada si la imagen es nueva, id de imagen, tamaño original)
+        // (modified ArtworkDB if the image is new, image id, original size)
         let mut artwork: Option<(Option<crate::artwork::ArtworkDb>, u32, u32)> = None;
         if let Some(src) = info.artwork.as_deref() {
             if artdb_path.exists() {
                 let mut art = crate::artwork::ArtworkDb::parse(&std::fs::read(&artdb_path)?)?;
-                // Portadas de otras canciones del mismo álbum: se prueban primero.
+                // Artwork of other tracks in the same album: tried first.
                 let album = info.album.as_deref().unwrap_or("");
                 let prefer: Vec<u32> = db
                     .datasets
@@ -238,11 +238,11 @@ impl Ipod {
             }
         }
 
-        // --- archivo de audio ---
+        // --- audio file ---
         let location = self.copy_audio(audio, info.kind.extension())?;
         let ipod_path = format!(":iPod_Control:Music:{}", location.replace('/', ":"));
 
-        // --- álbum (mhia) y artista del álbum (mhii) ---
+        // --- album (mhia) and album artist (mhii) ---
         let aa = find_or_create_album_artist(
             &mut db,
             info.album.as_deref().unwrap_or(""),
@@ -274,43 +274,43 @@ impl Ipod {
             (0x44, 0),
             (0x48, 0),
             (0x4C, 0), // soundcheck
-            (0x50, 0), // reproducciones
+            (0x50, 0), // play count
             (0x54, 0),
-            (0x58, 0), // última reproducción
+            (0x58, 0), // last played
             (0x5C, info.disc_number),
             (0x60, info.disc_count),
             (0x64, 0),
-            (0x68, mac_now), // fecha de alta
+            (0x68, mac_now), // date added
             (0x6C, 0),
-            (0x78, 0), // marcado / valoración de app / BPM
-            (0x80, 0), // tamaño de carátula
+            (0x78, 0), // checked / app rating / BPM
+            (0x80, 0), // artwork size
             (0x88, (info.sample_rate as f32).to_bits()),
             (0x8C, 0),
             (0x98, 0),
-            (0x9C, 0), // saltos
-            (0xA0, 0), // último salto
-            (0xB8, 0), // gapless: retardo del codificador
+            (0x9C, 0), // skips
+            (0xA0, 0), // last skipped
+            (0xB8, 0), // gapless: encoder delay
             (0xC4, 0),
-            (0xC8, 0), // gapless: relleno final
+            (0xC8, 0), // gapless: end padding
             (0xCC, 0),
-            (0xD0, 1), // tipo de medio: audio
+            (0xD0, 1), // media type: audio
             (0xF8, 0),
             (0x100, 0),
             (0x104, 0),
             (0x120, album_ref.map(|a| a.0).unwrap_or(0)),
             (0x12C, size as u32),
-            (0x160, 0), // id de carátula
+            (0x160, 0), // artwork id
             (0x1E0, artist_ref.map(|a| a.0).unwrap_or(0)),
             (0x1F4, track_id2),
         ] {
             set_u32(&mut t, off, v);
         }
-        set_u8(&mut t, 0x1E, 0); // recopilatorio
-        set_u8(&mut t, 0x1F, 0); // valoración
-        set_u16(&mut t, 0x7C, 0); // número de carátulas
-        set_u8(&mut t, 0xA4, 2); // sin carátula
+        set_u8(&mut t, 0x1E, 0); // compilation
+        set_u8(&mut t, 0x1F, 0); // rating
+        set_u16(&mut t, 0x7C, 0); // artwork count
+        set_u8(&mut t, 0xA4, 2); // no artwork
         if !same_type || info.kind != AudioKind::Mp3 {
-            // En MP3 de la misma clase se conserva 0x1C de la plantilla (VBR/CBR).
+            // For an MP3 of the same kind, the template's 0x1C (VBR/CBR) is kept.
             let (b1, b2) = info.kind.type_bytes();
             set_u8(&mut t, 0x1C, b1);
             set_u8(&mut t, 0x1D, b2);
@@ -346,7 +346,7 @@ impl Ipod {
         t.body = Body::Children(mhods);
         dataset_list(&mut db, 1).unwrap().push(t);
 
-        // --- elemento en la lista principal (mhsd 2 y 3) ---
+        // --- item in the master playlist (mhsd 2 and 3) ---
         let mhip_id = new_id();
         for kind in [2, 3] {
             let Some(lists) = dataset_list(&mut db, kind) else { continue };
@@ -369,7 +369,7 @@ impl Ipod {
             master.children_mut().unwrap().push(ip);
         }
 
-        // --- bases SQLite ---
+        // --- SQLite databases ---
         let ids = SqlIds {
             track_pid: track_pid as i64,
             template_pid,
@@ -385,7 +385,7 @@ impl Ipod {
             std::fs::write(&artdb_path, art.to_bytes())?;
         }
 
-        // --- escribir iTunesCDB y firmas ---
+        // --- write iTunesCDB and signatures ---
         std::fs::write(&db_path, db.to_file(Some(HashAbKey { uuid: &uuid, rnd }))?)?;
         let itlp = self.itlp_dir();
         let loc = std::fs::read(itlp.join("Locations.itdb"))?;
@@ -395,7 +395,7 @@ impl Ipod {
         Ok(AddedTrack { id: track_id, pid: track_pid as i64, artwork, location })
     }
 
-    /// Copia el audio a la carpeta Fxx con menos archivos, con un nombre aleatorio libre.
+    /// Copies the audio to the Fxx folder with the fewest files, under a free random name.
     fn copy_audio(&self, audio: &Path, ext: &str) -> Result<String> {
         let music = self.music_dir();
         std::fs::create_dir_all(&music)?;
@@ -427,7 +427,7 @@ impl Ipod {
                 return Ok(rel);
             }
         }
-        fmt_err("no se encontró un nombre de archivo libre")
+        fmt_err("could not find a free file name")
     }
 
     fn add_track_sqlite(&self, info: &TrackInfo, ids: &SqlIds, location: &str, size: i64, now: i64) -> Result<()> {
@@ -437,7 +437,7 @@ impl Ipod {
         // Locations.itdb
         let loc = Connection::open(itlp.join("Locations.itdb"))?;
         let kind_id: i64 = match &ids.kind_name {
-            // Tipo nuevo en este iPod: su descripción en location_kind_map (Library.itdb).
+            // Kind new to this iPod: its description goes in location_kind_map (Library.itdb).
             Some(name) => {
                 let lib = Connection::open(itlp.join("Library.itdb"))?;
                 let found: Option<i64> = lib
@@ -475,7 +475,7 @@ impl Ipod {
 
         let title_order = order_for_item_title(&tx, &info.title)?;
 
-        // Artista de la pista (track_artist)
+        // Track artist (track_artist)
         let (track_artist_pid, artist_order) = match info.artist.as_deref().filter(|s| !s.is_empty()) {
             None => (0, 0),
             Some(name) => entity(&tx, &ENT_TRACK_ARTIST, name, |tx, pid, order| {
@@ -488,7 +488,7 @@ impl Ipod {
             })?,
         };
 
-        // Artista del álbum (artist) y álbum: los pid los fijan el mhii y el mhia.
+        // Album artist (artist) and album: the pids are set by the mhii and the mhia.
         let (album_order, album_artist_order) = sql_album_artist(
             &tx,
             info.album.as_deref().unwrap_or(""),
@@ -500,7 +500,7 @@ impl Ipod {
             ids.track_pid,
         )?;
 
-        // Compositor
+        // Composer
         let (composer_pid, composer_order) = match info.composer.as_deref().filter(|s| !s.is_empty()) {
             None => (0, 0),
             Some(name) => entity(&tx, &ENT_COMPOSER, name, |tx, pid, order| {
@@ -512,7 +512,7 @@ impl Ipod {
             })?,
         };
 
-        // Género (genre_map.genre_order es la posición; item.genre_order = posición × 100)
+        // Genre (genre_map.genre_order is the position; item.genre_order = position × 100)
         let (genre_id, genre_order) = match info.genre.as_deref().filter(|s| !s.is_empty()) {
             None => (0, 0),
             Some(g) => genre(&tx, g)?,
@@ -583,7 +583,7 @@ impl Ipod {
             "INSERT INTO item_to_container (item_pid, container_pid, physical_order) VALUES (?, ?, ?)",
             params![ids.track_pid, master, pos],
         )?;
-        // Portada: estado 1 con imagen y 2 sin ella, como iTunes (y como mhit 0xA4).
+        // Artwork: status 1 with an image and 2 without, like iTunes (and like mhit 0xA4).
         tx.execute(
             "UPDATE item SET artwork_status = ?, artwork_cache_id = ? WHERE pid = ?",
             params![if ids.artwork_id.is_some() { 1 } else { 2 }, ids.artwork_id.unwrap_or(0), ids.track_pid],
@@ -594,10 +594,10 @@ impl Ipod {
     }
 }
 
-/// Tipo de contenido en el mhit (según libgpod): 0xD0 tipo, 0xA5 no entra en aleatorio,
-/// 0xA6 recuerda la posición, 0xA7 opciones de podcast y 0xB2 "sin escuchar" (2, la
-/// viñeta azul de los podcasts) o escuchado (1). iTunes también pone 2 en canciones sin
-/// reproducir, así que 0xB2 sólo se toca en podcasts.
+/// Content kind in the mhit (per libgpod): 0xD0 kind, 0xA5 skip when shuffling,
+/// 0xA6 remember position, 0xA7 podcast flags and 0xB2 "unplayed" (2, the blue podcast
+/// bullet) or played (1). iTunes also writes 2 on unplayed songs, so 0xB2 is only
+/// touched for podcasts.
 pub(crate) fn set_media_kind_mhit(t: &mut Chunk, kind: MediaKind) {
     set_u32(t, 0xD0, kind.code());
     set_u8(t, 0xA5, kind.is_spoken() as u8);
@@ -608,8 +608,8 @@ pub(crate) fn set_media_kind_mhit(t: &mut Chunk, kind: MediaKind) {
     }
 }
 
-/// Tipo de contenido en Library.itdb: columnas de `item`, fila de `podcast_info` y los
-/// tipos que contiene la lista principal.
+/// Content kind in Library.itdb: `item` columns, the `podcast_info` row and the kinds
+/// the master playlist contains.
 pub(crate) fn set_media_kind_sql(tx: &Connection, pid: i64, kind: MediaKind) -> Result<()> {
     tx.execute(
         "UPDATE item SET media_kind = ?1, is_song = ?2, is_audio_book = ?3, is_podcast = ?4,
@@ -635,7 +635,7 @@ pub(crate) fn set_media_kind_sql(tx: &Connection, pid: i64, kind: MediaKind) -> 
     Ok(())
 }
 
-/// Álbum (mhia) y artista de álbum (mhii) de una canción: (id, pid) de cada uno y si son nuevos.
+/// Album (mhia) and album artist (mhii) of a track: (id, pid) of each and whether they are new.
 pub(crate) struct AlbumArtist {
     pub album: Option<(u32, u64)>,
     pub artist: Option<(u32, u64)>,
@@ -643,13 +643,13 @@ pub(crate) struct AlbumArtist {
     pub artist_is_new: bool,
 }
 
-/// Busca el álbum (por nombre y artista de álbum) y el artista de álbum en iTunesCDB, y crea
-/// los que falten clonando el primero de su lista. `track_pid` queda como canción de la
-/// portada del álbum nuevo (mhia 0x20).
+/// Looks up the album (by name and album artist) and the album artist in iTunesCDB, and
+/// creates any that are missing by cloning the first one in their list. `track_pid` becomes
+/// the artwork track of a new album (mhia 0x20).
 ///
-/// Los podcasts no comparten álbum con la música: el iPod cuenta como episodios todas las
-/// pistas del álbum del podcast. Un álbum sólo sirve si sus demás pistas (sin contar
-/// `track_pid`) son, igual que ésta, podcasts (`podcast`) o no.
+/// Podcasts do not share albums with music: the iPod counts every track in a podcast's
+/// album as an episode. An album only qualifies if its other tracks (not counting
+/// `track_pid`) are, like this one, podcasts (`podcast`) or not.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn find_or_create_album_artist(
     db: &mut DbFile,
@@ -661,7 +661,7 @@ pub(crate) fn find_or_create_album_artist(
     new_pid: &mut dyn FnMut() -> u64,
 ) -> Result<AlbumArtist> {
     let podcast_code = MediaKind::Podcast.code();
-    // Álbumes con pistas del otro tipo.
+    // Albums with tracks of the other kind.
     let mixed: std::collections::HashSet<u32> = dataset_list(db, 1)
         .map(|l| {
             l.iter()
@@ -686,8 +686,8 @@ pub(crate) fn find_or_create_album_artist(
     let artist_is_new = artist.is_none() && !album_artist.is_empty();
     if album_is_new {
         let (id, pid) = (new_id(), new_pid());
-        let albums = dataset_list(db, 4).ok_or_else(|| Error::Format("no hay lista de álbumes".into()))?;
-        let mut a = albums.first().cloned().ok_or_else(|| Error::Format("no hay álbum plantilla".into()))?;
+        let albums = dataset_list(db, 4).ok_or_else(|| Error::Format("no album list".into()))?;
+        let mut a = albums.first().cloned().ok_or_else(|| Error::Format("no template album".into()))?;
         set_u32(&mut a, 0x10, id);
         set_u64(&mut a, 0x14, pid);
         set_u64(&mut a, 0x20, track_pid);
@@ -701,8 +701,8 @@ pub(crate) fn find_or_create_album_artist(
     }
     if artist_is_new {
         let (id, pid) = (new_id(), new_pid());
-        let artists = dataset_list(db, 8).ok_or_else(|| Error::Format("no hay lista de artistas".into()))?;
-        let mut a = artists.first().cloned().ok_or_else(|| Error::Format("no hay artista plantilla".into()))?;
+        let artists = dataset_list(db, 8).ok_or_else(|| Error::Format("no artist list".into()))?;
+        let mut a = artists.first().cloned().ok_or_else(|| Error::Format("no template artist".into()))?;
         set_u32(&mut a, 0x10, id);
         set_u64(&mut a, 0x14, pid);
         a.body = Body::Children(vec![mhod_string(300, album_artist), mhod_string(301, album_artist)]);
@@ -712,9 +712,9 @@ pub(crate) fn find_or_create_album_artist(
     Ok(AlbumArtist { album, artist, album_is_new, artist_is_new })
 }
 
-/// Filas de `artist` y `album` en Library.itdb para una canción: crea las nuevas en su
-/// posición (desplazando las de detrás) o suma la canción al álbum existente.
-/// Devuelve (album_order, album_artist_order).
+/// `artist` and `album` rows in Library.itdb for a track: creates new ones in their
+/// position (shifting the ones after them) or adds the track to the existing album.
+/// Returns (album_order, album_artist_order).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sql_album_artist(
     tx: &Connection,
@@ -763,12 +763,12 @@ struct SqlIds {
     artist_pid: i64,
     artist_is_new: bool,
     artwork_id: Option<i64>,
-    /// Descripción del tipo si la plantilla es de otro tipo (None: la de la plantilla).
+    /// Kind description if the template is of another kind (None: the template's).
     kind_name: Option<String>,
 }
 
-/// Entidad con orden propio: tabla, columna de nombre, de clave de orden, de orden,
-/// y la columna de `item` que lleva el mismo orden.
+/// Entity with its own ordering: table, name column, sort key column, order column,
+/// and the columns (e.g. in `item`) that mirror the same order.
 pub(crate) struct Entity {
     table: &'static str,
     name_col: &'static str,
@@ -806,7 +806,7 @@ pub(crate) const ENT_COMPOSER: Entity = Entity {
     mirrors: &[("item", "composer_order")],
 };
 
-/// Busca la entidad por nombre o la crea (pid = máximo + 1). Devuelve (pid, orden).
+/// Finds the entity by name or creates it (pid = max + 1). Returns (pid, order).
 pub(crate) fn entity(
     tx: &Connection,
     e: &Entity,
@@ -829,8 +829,8 @@ pub(crate) fn entity(
     Ok((pid, order))
 }
 
-/// Calcula el orden de una entidad nueva y desplaza +100 las que van detrás
-/// (en su tabla y en las columnas espejo), para no alterar el orden existente.
+/// Computes the order of a new entity and shifts the ones after it by +100
+/// (in its table and in the mirror columns), so the existing order is preserved.
 fn insert_position(tx: &Connection, e: &Entity, key: &str) -> Result<i64> {
     let mut rows: Vec<(String, i64)> = tx
         .prepare(&format!(
@@ -857,7 +857,7 @@ fn insert_position(tx: &Connection, e: &Entity, key: &str) -> Result<i64> {
     }
 }
 
-/// Orden por título: reutiliza el de un título igual; si no, intercala y desplaza.
+/// Title order: reuses that of an identical title; otherwise inserts and shifts.
 pub(crate) fn order_for_item_title(tx: &Connection, title: &str) -> Result<i64> {
     let rows: Vec<(String, i64)> = tx
         .prepare("SELECT COALESCE(sort_title, title, ''), title_order FROM item WHERE title_order > 0 ORDER BY title_order")?
@@ -876,7 +876,7 @@ pub(crate) fn order_for_item_title(tx: &Connection, title: &str) -> Result<i64> 
     }
 }
 
-/// Busca o crea un género. Devuelve (id, posición).
+/// Finds or creates a genre. Returns (id, position).
 pub(crate) fn genre(tx: &Connection, name: &str) -> Result<(i64, i64)> {
     if let Some(found) = tx
         .query_row("SELECT id, genre_order FROM genre_map WHERE genre = ?", [name], |r| Ok((r.get(0)?, r.get(1)?)))

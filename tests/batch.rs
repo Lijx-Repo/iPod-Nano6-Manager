@@ -1,4 +1,4 @@
-//! Lotes sobre una copia de la base real (testdata/, no incluida en git).
+//! Batches on a copy of the real database (testdata/, not in git).
 
 use ipodkit::audio::TrackInfo;
 use ipodkit::edit::TrackEdit;
@@ -35,7 +35,7 @@ fn fixture(name: &str) -> Option<Fixture> {
     let dir = std::env::temp_dir().join(format!("ipodkit-batch-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let ipod = Ipod::open(src).unwrap().rewrite_copy(&dir, RND).unwrap();
-    // Audio de mentira para las canciones existentes (la copia no lleva música).
+    // Fake audio for the existing tracks (the copy has no music).
     for t in ipod.database().unwrap().tracks {
         let p = audio_path(&ipod, t.ipod_path().unwrap());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -50,7 +50,7 @@ fn audio_path(ipod: &Ipod, ipod_path: &str) -> PathBuf {
     p
 }
 
-/// Contenido de la base (iTunes y Artwork) para comparar.
+/// Database contents (iTunes and Artwork) for comparison.
 fn base(ipod: &Ipod) -> BTreeMap<PathBuf, Vec<u8>> {
     fn walk(base: &Path, d: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
         for e in std::fs::read_dir(d).unwrap() {
@@ -92,8 +92,8 @@ fn check(ipod: &Ipod) {
 }
 
 #[test]
-fn confirmar_escribe_todo_de_una_vez() {
-    let Some(f) = fixture("confirmar") else { return };
+fn commit_writes_everything_at_once() {
+    let Some(f) = fixture("commit") else { return };
     let ipod = &f.ipod;
     let n0 = ipod.database().unwrap().tracks.len();
     let victim = ipod.database().unwrap().tracks[3].clone();
@@ -105,16 +105,16 @@ fn confirmar_escribe_todo_de_una_vez() {
     let b = ipod.batch().unwrap();
     let mut added = Vec::new();
     for i in 0..10 {
-        added.push(b.add_track(&mp3(), &info(&format!("Lote {i}")), RND).unwrap());
+        added.push(b.add_track(&mp3(), &info(&format!("Batch {i}")), RND).unwrap());
     }
-    b.edit_track(added[0].pid as u64, &TrackEdit { album: Some(Some("Álbum del lote".into())), ..Default::default() }, RND)
+    b.edit_track(added[0].pid as u64, &TrackEdit { album: Some(Some("Batch album".into())), ..Default::default() }, RND)
         .unwrap();
-    let pl = b.create_playlist("Lista del lote", RND).unwrap();
+    let pl = b.create_playlist("Batch playlist", RND).unwrap();
     let ids: Vec<u64> = added.iter().map(|a| a.pid as u64).collect();
     assert_eq!(b.add_to_playlist(pl, &ids, RND).unwrap(), 10);
     b.remove_track(victim.dbid, RND).unwrap();
 
-    // Antes de confirmar el iPod sigue igual, salvo el audio nuevo; el borrado sigue ahí.
+    // Before the commit the iPod is unchanged except for the new audio; the removed one is still there.
     assert_eq!(base(ipod), base0);
     assert_eq!(ipod.database().unwrap().tracks.len(), n0);
     assert_eq!(music_files(ipod), music0 + 10);
@@ -133,23 +133,23 @@ fn confirmar_escribe_todo_de_una_vez() {
     let db = ipod.database().unwrap();
     assert_eq!(db.tracks.len(), n0 + 9);
     assert!(db.tracks.iter().all(|t| t.dbid != victim.dbid));
-    assert_eq!(ipod.track_tags(added[0].pid as u64).unwrap().album.as_deref(), Some("Álbum del lote"));
+    assert_eq!(ipod.track_tags(added[0].pid as u64).unwrap().album.as_deref(), Some("Batch album"));
     let p = ipod.playlists().unwrap().into_iter().find(|p| p.id == pl).unwrap();
     assert_eq!(p.tracks, ids);
     check(ipod);
 
-    // Lo mismo sin lote, para comparar.
+    // The same without a batch, for comparison.
     let t = Instant::now();
     for i in 0..10 {
-        ipod.add_track(&mp3(), &info(&format!("Sin lote {i}")), RND).unwrap();
+        ipod.add_track(&mp3(), &info(&format!("No batch {i}")), RND).unwrap();
     }
-    eprintln!("10 canciones: con lote {batch_time:?} (incluye edición, lista y borrado), sin lote {:?}", t.elapsed());
+    eprintln!("10 tracks: batched {batch_time:?} (includes edit, playlist and removal), unbatched {:?}", t.elapsed());
     check(ipod);
 }
 
 #[test]
-fn cancelar_o_soltar_deja_el_ipod_igual() {
-    let Some(f) = fixture("cancelar") else { return };
+fn abort_or_drop_leaves_the_ipod_unchanged() {
+    let Some(f) = fixture("abort") else { return };
     let ipod = &f.ipod;
     let base0 = base(ipod);
     let music0 = music_files(ipod);
@@ -157,10 +157,10 @@ fn cancelar_o_soltar_deja_el_ipod_igual() {
     let victim_audio = audio_path(ipod, victim.ipod_path().unwrap());
 
     let b = ipod.batch().unwrap();
-    b.add_track(&mp3(), &info("Cancelada 1"), RND).unwrap();
-    b.add_track(&mp3(), &info("Cancelada 2"), RND).unwrap();
+    b.add_track(&mp3(), &info("Aborted 1"), RND).unwrap();
+    b.add_track(&mp3(), &info("Aborted 2"), RND).unwrap();
     b.remove_track(victim.dbid, RND).unwrap();
-    b.create_playlist("Cancelada", RND).unwrap();
+    b.create_playlist("Aborted", RND).unwrap();
     assert_eq!(music_files(ipod), music0 + 2);
     let work = b.work_dir().to_path_buf();
     b.abort().unwrap();
@@ -169,36 +169,36 @@ fn cancelar_o_soltar_deja_el_ipod_igual() {
     assert_eq!(music_files(ipod), music0);
     assert!(victim_audio.exists());
 
-    // Soltarlo sin confirmar equivale a cancelar.
+    // Dropping it without committing is the same as aborting.
     {
         let b = ipod.batch().unwrap();
-        b.add_track(&mp3(), &info("Soltada"), RND).unwrap();
+        b.add_track(&mp3(), &info("Dropped"), RND).unwrap();
         assert_eq!(music_files(ipod), music0 + 1);
     }
     assert_eq!(base(ipod), base0);
     assert_eq!(music_files(ipod), music0);
 
-    // Lote vacío: no escribe nada.
+    // Empty batch: writes nothing.
     let s = ipod.batch().unwrap().commit().unwrap();
     assert!(s.written.is_empty() && s.removed.is_empty() && s.audio_deleted == 0);
     assert_eq!(base(ipod), base0);
 
-    // No se pueden anidar.
+    // Batches cannot be nested.
     let b = ipod.batch().unwrap();
     assert!(b.batch().is_err());
 }
 
 #[test]
-fn anadir_y_borrar_en_el_mismo_lote() {
-    let Some(f) = fixture("mismo") else { return };
+fn add_and_remove_in_the_same_batch() {
+    let Some(f) = fixture("same") else { return };
     let ipod = &f.ipod;
     let music0 = music_files(ipod);
     let n0 = ipod.database().unwrap().tracks.len();
     let b = ipod.batch().unwrap();
-    let a = b.add_track(&mp3(), &info("Efímera"), RND).unwrap();
+    let a = b.add_track(&mp3(), &info("Ephemeral"), RND).unwrap();
     assert_eq!(music_files(ipod), music0 + 1);
     b.remove_track(a.pid as u64, RND).unwrap();
-    assert_eq!(music_files(ipod), music0, "el audio de una canción añadida y borrada en el lote se quita en el momento");
+    assert_eq!(music_files(ipod), music0, "audio of a track added and removed in the batch is deleted right away");
     let s = b.commit().unwrap();
     assert_eq!(s.audio_deleted, 0);
     assert_eq!(ipod.database().unwrap().tracks.len(), n0);
@@ -206,7 +206,7 @@ fn anadir_y_borrar_en_el_mismo_lote() {
 }
 
 #[test]
-fn lote_desde_c() {
+fn batch_from_c() {
     let Some(f) = fixture("c") else { return };
     let n0 = f.ipod.database().unwrap().tracks.len();
     let base0 = base(&f.ipod);
@@ -216,7 +216,7 @@ fn lote_desde_c() {
         assert_eq!(ipodkit_open(root.as_ptr(), &mut h), IPODKIT_OK);
         let path = CString::new(mp3().to_str().unwrap()).unwrap();
 
-        // Cancelado.
+        // Aborted.
         let mut b = ptr::null_mut();
         assert_eq!(ipodkit_batch_begin(h, &mut b), IPODKIT_OK);
         let w = ipodkit_batch_ipod(b);
@@ -225,7 +225,7 @@ fn lote_desde_c() {
         assert_eq!(ipodkit_batch_abort(b), IPODKIT_OK);
         assert_eq!(base(&f.ipod), base0);
 
-        // Confirmado.
+        // Committed.
         assert_eq!(ipodkit_batch_begin(h, &mut b), IPODKIT_OK);
         let w = ipodkit_batch_ipod(b);
         for _ in 0..3 {

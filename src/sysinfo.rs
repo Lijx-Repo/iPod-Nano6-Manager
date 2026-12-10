@@ -1,4 +1,4 @@
-//! `SysInfoExtended`: plist XML que el iPod escribe con su identidad y capacidades.
+//! `SysInfoExtended`: XML plist the iPod writes with its identity and capabilities.
 
 use crate::{Error, Result};
 use std::path::Path;
@@ -6,13 +6,13 @@ use std::path::Path;
 #[derive(Debug, Clone)]
 pub struct SysInfo {
     pub serial_number: Option<String>,
-    /// GUID de 8 bytes. En el nano 6G/7G hace de UUID para la firma hashAB.
+    /// 8-byte GUID. On the nano 6G/7G it serves as the UUID for the hashAB signature.
     pub firewire_guid: Option<Vec<u8>>,
     pub family_id: Option<u64>,
     pub updater_family_id: Option<u64>,
     pub visible_build_id: Option<String>,
     pub build_id: Option<String>,
-    /// Diccionario completo, para campos que todavía no se interpretan.
+    /// Full dictionary, for fields not interpreted yet.
     pub raw: plist::Dictionary,
 }
 
@@ -23,14 +23,14 @@ impl SysInfo {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        // Algunos iPods dejan basura (o ceros) después del </plist>.
+        // Some iPods leave garbage (or zeros) after the </plist>.
         let end = find(bytes, b"</plist>")
             .map(|i| i + b"</plist>".len())
             .unwrap_or(bytes.len());
         let value: plist::Value = plist::from_bytes(&bytes[..end])?;
         let raw = value
             .into_dictionary()
-            .ok_or_else(|| Error::Format("SysInfoExtended no es un diccionario".into()))?;
+            .ok_or_else(|| Error::Format("SysInfoExtended is not a dictionary".into()))?;
 
         let s = |k: &str| raw.get(k).and_then(|v| v.as_string()).map(str::to_owned);
         let n = |k: &str| raw.get(k).and_then(|v| v.as_unsigned_integer());
@@ -50,16 +50,16 @@ impl SysInfo {
         })
     }
 
-    /// Nombre comercial a partir de FamilyID / UpdaterFamilyID.
-    /// Sólo incluye combinaciones comprobadas con un dispositivo real; ampliar al verificar otras.
+    /// Marketing name from FamilyID / UpdaterFamilyID.
+    /// Only includes combinations verified on a real device; extend as others are verified.
     pub fn model_name(&self) -> &'static str {
         match (self.family_id, self.updater_family_id) {
-            (Some(17), Some(36)) => "iPod nano (6ª generación)",
-            _ => "desconocido",
+            (Some(17), Some(36)) => "iPod nano (6th generation)",
+            _ => "unknown",
         }
     }
 
-    /// Tipo de firma que exige la base de datos de este modelo (sólo modelos comprobados).
+    /// Signature type this model's database requires (verified models only).
     pub fn checksum_kind(&self) -> ChecksumKind {
         match (self.family_id, self.updater_family_id) {
             (Some(17), Some(36)) => ChecksumKind::HashAB,

@@ -1,5 +1,5 @@
-//! Carátulas: lectura/escritura de ArtworkDB y alta de una canción con portada
-//! (sobre una copia de testdata/nano6g, no incluida en git).
+//! Cover art: reading/writing ArtworkDB and adding a track with a cover
+//! (on a copy of testdata/nano6g, not included in git).
 
 use ipodkit::artwork::{rgb565_to_image, ArtworkDb};
 use ipodkit::audio::TrackInfo;
@@ -13,7 +13,7 @@ fn src() -> Option<Ipod> {
 }
 
 #[test]
-fn artworkdb_ida_y_vuelta_identica() {
+fn artworkdb_roundtrip_is_identical() {
     let Some(ipod) = src() else { return };
     let bytes = std::fs::read(ipod.artwork_dir().join("ArtworkDB")).unwrap();
     let db = ArtworkDb::parse(&bytes).unwrap();
@@ -23,7 +23,7 @@ fn artworkdb_ida_y_vuelta_identica() {
 }
 
 #[test]
-fn formatos_del_nano6g() {
+fn nano6g_formats() {
     let Some(ipod) = src() else { return };
     let db = ArtworkDb::parse(&std::fs::read(ipod.artwork_dir().join("ArtworkDB")).unwrap()).unwrap();
     let mut f: Vec<(u32, u32, u32)> = db.formats().unwrap().iter().map(|f| (f.id, f.width, f.height)).collect();
@@ -32,7 +32,7 @@ fn formatos_del_nano6g() {
 }
 
 #[test]
-fn anade_cancion_con_portada() {
+fn adds_track_with_cover() {
     let Some(ipod) = src() else { return };
     let mp3 = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/audio/sleep_away.mp3");
     if !mp3.exists() {
@@ -42,7 +42,7 @@ fn anade_cancion_con_portada() {
     let _ = std::fs::remove_dir_all(&dir);
     let copy = ipod.rewrite_copy(&dir, &hashab::LIBGPOD_RND).unwrap();
 
-    // Portada de origen: la imagen 240x240 de la primera carátula del iPod, en PNG.
+    // Source cover: the 240x240 image of the iPod's first cover, as PNG.
     let art = ArtworkDb::parse(&std::fs::read(copy.artwork_dir().join("ArtworkDB")).unwrap()).unwrap();
     let first_id = art.images()[0].header_u32(0x10).unwrap();
     let (w, h, px) = art.read_image(&copy.artwork_dir(), first_id, 1073).unwrap();
@@ -59,7 +59,7 @@ fn anade_cancion_con_portada() {
     info.artwork = Some(png.clone());
     let added = copy.add_track(&mp3, &info, &hashab::LIBGPOD_RND).unwrap();
 
-    // ArtworkDB: una imagen más, con el id que tocaba y enlazada a la canción.
+    // ArtworkDB: one more image, with the expected id and linked to the track.
     let art = ArtworkDb::parse(&std::fs::read(copy.artwork_dir().join("ArtworkDB")).unwrap()).unwrap();
     assert_eq!(art.images().len(), 52);
     assert_eq!(art.next_id(), 165);
@@ -68,7 +68,7 @@ fn anade_cancion_con_portada() {
     assert_eq!(u64::from_le_bytes(mhii.header[0x14..0x1C].try_into().unwrap()), added.pid as u64);
     assert_eq!(mhii.header_u32(0x30), Some(png.len() as u32 + 1));
 
-    // Cada .ithmb crece exactamente una imagen.
+    // Each .ithmb grows by exactly one image.
     for (f, (before, size)) in ["F1073_1", "F1074_1", "F1085_1", "F1089_1"]
         .iter()
         .zip(sizes_before.iter().zip([115200u64, 5000, 15488, 6728]))
@@ -77,11 +77,11 @@ fn anade_cancion_con_portada() {
         assert_eq!(now, before + size, "{f}");
     }
 
-    // La versión 240x240 es idéntica a la de origen (mismo tamaño: sin reescalar).
+    // The 240x240 version is identical to the source (same size: no rescaling).
     let (_, _, new_px) = art.read_image(&copy.artwork_dir(), 164, 1073).unwrap();
-    assert!(new_px == px, "la imagen 240x240 guardada no coincide con la de origen");
+    assert!(new_px == px, "the stored 240x240 image does not match the source");
 
-    // mhit y SQLite apuntan a la imagen.
+    // mhit and SQLite point to the image.
     let db = copy.database().unwrap();
     let t = db.tracks.iter().find(|t| t.dbid == added.pid as u64).unwrap();
     assert_eq!(t.title(), Some("Sleep Away"));

@@ -1,4 +1,4 @@
-//! API en C, usada desde Rust sobre una copia de la base real (testdata/, no incluida en git).
+//! The C API, called from Rust on a copy of the real database (testdata/, not in git).
 
 use ipodkit::ffi::*;
 use ipodkit::{hashab, Ipod};
@@ -62,13 +62,13 @@ unsafe fn verify(ipod: *const Ipod) {
 }
 
 #[test]
-fn errores_y_argumentos() {
+fn errors_and_arguments() {
     unsafe {
         assert_eq!(s(ipodkit_version()).as_deref(), Some(env!("CARGO_PKG_VERSION")));
         let mut ipod = ptr::null_mut();
         assert_eq!(ipodkit_open(ptr::null(), &mut ipod), IPODKIT_ERR_ARGUMENT);
         assert!(last_error().contains("root"));
-        assert_eq!(ipodkit_open(c("Z:\\no\\existe").as_ptr(), &mut ipod), IPODKIT_ERR_NOT_FOUND);
+        assert_eq!(ipodkit_open(c("Z:\\does\\not\\exist").as_ptr(), &mut ipod), IPODKIT_ERR_NOT_FOUND);
         assert!(ipod.is_null());
         assert!(last_error().contains("iPod_Control"), "{}", last_error());
         let bad = [0xFFu8, 0xFE, 0];
@@ -80,7 +80,7 @@ fn errores_y_argumentos() {
         ipodkit_playlists_free(ptr::null_mut());
         ipodkit_string_free(ptr::null_mut());
 
-        let Some(f) = fixture("errores") else { return };
+        let Some(f) = fixture("errors") else { return };
         let mut t = std::mem::zeroed::<IpodkitTrack>();
         let mut l = ptr::null_mut();
         assert_eq!(ipodkit_list_tracks(f.ipod, &mut l), IPODKIT_OK);
@@ -94,7 +94,7 @@ fn errores_y_argumentos() {
         let dbid = all_tracks(f.ipod)[0].0;
         assert_eq!(ipodkit_edit_track(f.ipod, dbid, &e), IPODKIT_ERR_ARGUMENT);
         ipodkit_track_edit_init(&mut e);
-        let missing = c("Z:\\no\\existe.jpg");
+        let missing = c("Z:\\does\\not\\exist.jpg");
         e.artwork_path = missing.as_ptr();
         assert_eq!(ipodkit_edit_track(f.ipod, dbid, &e), IPODKIT_ERR_IO);
         let empty = c("");
@@ -106,8 +106,8 @@ fn errores_y_argumentos() {
 }
 
 #[test]
-fn leer_canciones_y_dispositivo() {
-    let Some(f) = fixture("leer") else { return };
+fn read_tracks_and_device() {
+    let Some(f) = fixture("read") else { return };
     unsafe {
         let ipod = &*f.ipod;
         let db = ipod.database().unwrap();
@@ -143,8 +143,8 @@ fn leer_canciones_y_dispositivo() {
 }
 
 #[test]
-fn anadir_editar_listas_y_borrar() {
-    let Some(f) = fixture("ciclo") else { return };
+fn add_edit_playlists_and_remove() {
+    let Some(f) = fixture("cycle") else { return };
     let mp3 = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/audio/sleep_away.mp3");
     if !mp3.exists() {
         return;
@@ -152,36 +152,36 @@ fn anadir_editar_listas_y_borrar() {
     unsafe {
         let before = all_tracks(f.ipod);
 
-        // Añadir.
+        // Add.
         let mut added = std::mem::zeroed::<IpodkitAdded>();
         let path = c(mp3.to_str().unwrap());
-        assert_eq!(ipodkit_add_track(f.ipod, path.as_ptr(), c("Prueba FFI").as_ptr(), ptr::null(), &mut added), IPODKIT_OK, "{}", last_error());
+        assert_eq!(ipodkit_add_track(f.ipod, path.as_ptr(), c("FFI test").as_ptr(), ptr::null(), &mut added), IPODKIT_OK, "{}", last_error());
         let now = all_tracks(f.ipod);
         assert_eq!(now.len(), before.len() + 1);
-        assert!(now.iter().any(|t| t.0 == added.dbid && t.1.as_deref() == Some("Prueba FFI")));
+        assert!(now.iter().any(|t| t.0 == added.dbid && t.1.as_deref() == Some("FFI test")));
         verify(f.ipod);
 
-        // Editar.
+        // Edit.
         let mut e = std::mem::zeroed::<IpodkitTrackEdit>();
         ipodkit_track_edit_init(&mut e);
-        let (album, empty) = (c("Álbum FFI"), c(""));
+        let (album, empty) = (c("FFI album (ü)"), c(""));
         e.album = album.as_ptr();
         e.comment = empty.as_ptr();
         e.year = 2001;
         e.artwork_path = empty.as_ptr();
         assert_eq!(ipodkit_edit_track(f.ipod, added.dbid, &e), IPODKIT_OK, "{}", last_error());
         let t = all_tracks(f.ipod).into_iter().find(|t| t.0 == added.dbid).unwrap();
-        assert_eq!((t.1.as_deref(), t.2.as_deref(), t.3), (Some("Prueba FFI"), Some("Álbum FFI"), 2001));
+        assert_eq!((t.1.as_deref(), t.2.as_deref(), t.3), (Some("FFI test"), Some("FFI album (ü)"), 2001));
         verify(f.ipod);
 
-        // Listas.
+        // Playlists.
         let mut id = 0u64;
-        assert_eq!(ipodkit_playlist_create(f.ipod, c("Lista FFI").as_ptr(), &mut id), IPODKIT_OK, "{}", last_error());
+        assert_eq!(ipodkit_playlist_create(f.ipod, c("FFI playlist").as_ptr(), &mut id), IPODKIT_OK, "{}", last_error());
         let ids = [added.dbid, before[0].0, added.dbid];
         let mut n = 0usize;
         assert_eq!(ipodkit_playlist_add_tracks(f.ipod, id, ids.as_ptr(), ids.len(), &mut n), IPODKIT_OK);
         assert_eq!(n, 2);
-        assert_eq!(ipodkit_playlist_rename(f.ipod, id, c("Lista FFI 2").as_ptr()), IPODKIT_OK);
+        assert_eq!(ipodkit_playlist_rename(f.ipod, id, c("FFI playlist 2").as_ptr()), IPODKIT_OK);
         let mut pl = ptr::null_mut();
         assert_eq!(ipodkit_list_playlists(f.ipod, &mut pl), IPODKIT_OK);
         let mut found = false;
@@ -193,7 +193,7 @@ fn anadir_editar_listas_y_borrar() {
             }
             if p.id == id {
                 found = true;
-                assert_eq!(s(p.name).as_deref(), Some("Lista FFI 2"));
+                assert_eq!(s(p.name).as_deref(), Some("FFI playlist 2"));
                 assert_eq!(std::slice::from_raw_parts(p.tracks, p.track_count), &[added.dbid, before[0].0]);
             }
         }
@@ -205,7 +205,7 @@ fn anadir_editar_listas_y_borrar() {
         assert_eq!(ipodkit_playlist_add_tracks(f.ipod, id, ptr::null(), 3, ptr::null_mut()), IPODKIT_ERR_ARGUMENT);
         verify(f.ipod);
 
-        // Borrar la canción (sale también de la lista) y la lista.
+        // Remove the track (it also leaves the playlist), then the playlist.
         assert_eq!(ipodkit_remove_track(f.ipod, added.dbid), IPODKIT_OK, "{}", last_error());
         assert_eq!(all_tracks(f.ipod), before);
         assert_eq!(ipodkit_playlist_delete(f.ipod, id), IPODKIT_OK);

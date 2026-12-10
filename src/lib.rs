@@ -1,10 +1,14 @@
-//! ipodkit: lectura de la biblioteca musical de un iPod (clásico / nano) sin iTunes.
+//! ipodkit: manage the music library of an iPod nano 6G without iTunes.
 //!
-//! De momento la librería es de **solo lectura**. Entiende:
-//! - `iPod_Control/Device/SysInfoExtended` (modelo, número de serie, FireWireGUID…)
-//! - `iPod_Control/iTunes/iTunesDB` o `iTunesCDB` (base de datos binaria, comprimida o no)
-//! - `iPod_Control/iTunes/iTunes Library.itlp/*.itdb` (bases SQLite usadas desde el nano 5G)
-//! - Firmas hashAB de `Locations.itdb.cbk` y de la cabecera de iTunesCDB (verificación)
+//! It reads and writes:
+//! - `iPod_Control/Device/SysInfoExtended` (model, serial number, FireWireGUID…)
+//! - `iPod_Control/iTunes/iTunesDB` or `iTunesCDB` (binary database, compressed or not)
+//! - `iPod_Control/iTunes/iTunes Library.itlp/*.itdb` (SQLite databases used since the nano 5G)
+//! - `iPod_Control/Artwork` (ArtworkDB and the .ithmb cover files)
+//! - the hashAB signatures of `Locations.itdb.cbk` and of the iTunesCDB header
+//!
+//! Start with [`Ipod::open`]. Every write is signed; group several writes with
+//! [`Ipod::batch`] so the database is written once and nothing changes if one fails.
 
 pub mod add;
 pub mod artwork;
@@ -35,17 +39,17 @@ pub use device::Ipod;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("E/S: {0}")]
+    #[error("I/O: {0}")]
     Io(#[from] std::io::Error),
     #[error("plist: {0}")]
     Plist(#[from] plist::Error),
     #[error("SQLite: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("formato no válido: {0}")]
+    #[error("invalid format: {0}")]
     Format(String),
-    #[error("no se encuentra {0}")]
+    #[error("not found: {0}")]
     NotFound(String),
-    /// Problema con la unidad (expulsar, montar…).
+    /// Problem with the drive (eject, mount…).
     #[error("{0}")]
     Device(String),
 }

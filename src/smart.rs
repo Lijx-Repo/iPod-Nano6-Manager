@@ -1,12 +1,11 @@
-//! Listas inteligentes: canciones elegidas por reglas (artista contiene…, valoración ≥…,
-//! añadidas en los últimos 30 días…), con límite opcional (25 canciones, 2 horas…).
+//! Smart playlists: songs chosen by rules (artist contains…, rating ≥…, added in the last
+//! 30 days…), with an optional limit (25 songs, 2 hours…).
 //!
-//! Las reglas se guardan en iTunesCDB igual que iTunes y libgpod: mhod 50 (ajustes) y
-//! mhod 51 (bloque "SLst", en big endian). Las canciones que cumplen las reglas las calcula
-//! esta biblioteca y se escriben como en una lista normal (mhips y `item_to_container`),
-//! que es lo que muestra el iPod. No se actualizan solas: [`Ipod::refresh_smart_playlists`]
-//! las vuelve a calcular (después de añadir canciones, o de escuchar si hay reglas de
-//! reproducciones).
+//! The rules are stored in iTunesCDB the same way iTunes and libgpod do it: mhod 50
+//! (settings) and mhod 51 ("SLst" block, big endian). This library computes the matching
+//! songs and writes them as in a regular playlist (mhips and `item_to_container`), which is
+//! what the iPod shows. They do not update themselves: [`Ipod::refresh_smart_playlists`]
+//! recomputes them (after adding songs, or after listening if there are play-count rules).
 
 use crate::add::{child_text, dataset_list, hu32, hu64, mhod_type, random_u64, set_u32, sort_key};
 use crate::itunesdb::{mac_to_unix, unix_to_mac};
@@ -16,9 +15,9 @@ use crate::{fmt_err, Error, Ipod, Result};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 
-// ---------------------------------------------------------------- reglas
+// ---------------------------------------------------------------- rules
 
-/// Campos de texto.
+/// Text fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextField {
     Title,
@@ -28,11 +27,11 @@ pub enum TextField {
     Genre,
     Composer,
     Comment,
-    /// Descripción del tipo de archivo ("Archivo de audio MPEG"…).
+    /// File type description, as stored on the device (e.g. "Archivo de audio MPEG").
     Kind,
 }
 
-/// Campos numéricos.
+/// Numeric fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NumField {
     Year,
@@ -44,15 +43,15 @@ pub enum NumField {
     SampleRate,
     /// Bytes.
     Size,
-    /// Duración en milisegundos.
+    /// Duration in milliseconds.
     Duration,
     PlayCount,
     SkipCount,
-    /// 0-100 (20 por estrella).
+    /// 0-100 (20 per star).
     Rating,
 }
 
-/// Campos de fecha.
+/// Date fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateField {
     Added,
@@ -87,7 +86,7 @@ pub enum NumOp {
 pub enum TimeUnit {
     Days,
     Weeks,
-    /// 30,4 días, como iTunes.
+    /// 30.4 days, as in iTunes.
     Months,
 }
 
@@ -101,36 +100,35 @@ impl TimeUnit {
     }
 }
 
-/// Una condición. Los textos no distinguen mayúsculas; las fechas son segundos Unix (UTC).
+/// One condition. Text comparisons are case-insensitive; dates are Unix seconds (UTC).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rule {
     Text { field: TextField, op: TextOp, value: String },
     Number { field: NumField, op: NumOp, value: u64 },
-    /// Entre `from` y `to`, ambos incluidos (`negate`: fuera del intervalo).
+    /// Between `from` and `to`, both inclusive (`negate`: outside the range).
     NumberRange { field: NumField, from: u64, to: u64, negate: bool },
     Date { field: DateField, op: NumOp, value: i64 },
     DateRange { field: DateField, from: i64, to: i64, negate: bool },
-    /// En los últimos `amount` días/semanas/meses (`negate`: no en los últimos…). Una canción
-    /// sin esa fecha (nunca reproducida…) no está "en los últimos".
+    /// In the last `amount` days/weeks/months (`negate`: not in the last…). A song without
+    /// that date (never played…) is not "in the last".
     InTheLast { field: DateField, amount: u32, unit: TimeUnit, negate: bool },
-    /// Es (o no) de un recopilatorio.
+    /// Is (or is not) part of a compilation.
     Compilation(bool),
-    /// Es (o no) música, audiolibro o podcast (`kinds`: suma de los códigos de
+    /// Is (or is not) music, audiobook or podcast (`kinds`: sum of the codes from
     /// [`crate::audio::MediaKind::code`]).
     MediaKind { kinds: u32, negate: bool },
-    /// Está (o no) en otra lista.
+    /// Is (or is not) in another playlist.
     Playlist { id: u64, negate: bool },
-    /// Regla de un tipo que esta biblioteca no interpreta; se conserva tal cual y no la cumple
-    /// ninguna canción.
+    /// A rule type this library does not interpret; it is kept as is and no song matches it.
     Other { field: u32, action: u32, data: Vec<u8> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Match {
-    /// Deben cumplirse todas las reglas.
+    /// All rules must match.
     #[default]
     All,
-    /// Basta con una.
+    /// One is enough.
     Any,
 }
 
@@ -143,7 +141,7 @@ pub enum LimitKind {
     Gigabytes,
 }
 
-/// Qué canciones se quedan cuando hay límite.
+/// Which songs are kept when there is a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitOrder {
     Random,
@@ -168,16 +166,16 @@ pub struct Limit {
     pub order: LimitOrder,
 }
 
-/// Definición de una lista inteligente.
+/// Definition of a smart playlist.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SmartRules {
     pub matching: Match,
-    /// Sin reglas: todas las canciones (útil con un límite).
+    /// No rules: every song (useful with a limit).
     pub rules: Vec<Rule>,
     pub limit: Option<Limit>,
 }
 
-// ---------------------------------------------------------------- códigos (libgpod, itdb.h)
+// ---------------------------------------------------------------- codes (libgpod, itdb.h)
 
 const DATE_ID: u64 = 0x2dae_2dae_2dae_2dae;
 const A_IS: u32 = 0x0000_0001;
@@ -327,7 +325,7 @@ impl LimitKind {
 }
 
 impl LimitOrder {
-    /// (byte de orden, invertido)
+    /// (order byte, reversed)
     fn code(self) -> (u8, bool) {
         match self {
             LimitOrder::Random => (0x02, false),
@@ -367,7 +365,7 @@ impl LimitOrder {
     }
 }
 
-// ---------------------------------------------------------------- codificación
+// ---------------------------------------------------------------- encoding
 
 fn be32(v: &mut Vec<u8>, x: u32) {
     v.extend_from_slice(&x.to_be_bytes());
@@ -382,17 +380,17 @@ fn rd64(d: &[u8], o: usize) -> Option<u64> {
     Some(u64::from_be_bytes(d.get(o..o + 8)?.try_into().ok()?))
 }
 
-/// Valores numéricos de una regla: from (valor, fecha, unidades) y to (valor, fecha, unidades).
+/// Numeric values of a rule: from (value, date, units) and to (value, date, units).
 type Nums = [u64; 6];
 
 impl Rule {
     fn check(&self) -> Result<()> {
         match self {
             Rule::Text { value, .. } if value.is_empty() || value.encode_utf16().count() > 255 => {
-                fmt_err("el texto de una regla debe tener entre 1 y 255 caracteres")
+                fmt_err("rule text must be 1 to 255 characters long")
             }
-            Rule::InTheLast { amount: 0, .. } => fmt_err("\"en los últimos\" necesita una cantidad mayor que 0"),
-            Rule::MediaKind { kinds: 0, .. } => fmt_err("indica al menos un tipo de contenido"),
+            Rule::InTheLast { amount: 0, .. } => fmt_err("\"in the last\" needs an amount greater than 0"),
+            Rule::MediaKind { kinds: 0, .. } => fmt_err("give at least one media kind"),
             _ => Ok(()),
         }
     }
@@ -451,7 +449,7 @@ impl Rule {
         out.extend_from_slice(&[0; 20]);
     }
 
-    /// Lee una regla; devuelve la regla y los bytes que ocupa.
+    /// Reads one rule; returns the rule and the number of bytes it takes.
     fn decode(d: &[u8]) -> Option<(Rule, usize)> {
         let field = rd32(d, 0)?;
         let action = rd32(d, 4)?;
@@ -527,16 +525,16 @@ impl SmartRules {
         }
         if let Some(l) = &self.limit {
             if l.value == 0 {
-                return fmt_err("el límite debe ser mayor que 0");
+                return fmt_err("the limit must be greater than 0");
             }
         }
         Ok(())
     }
 
-    /// mhod 50: ajustes (como libgpod: 72 bytes de datos).
+    /// mhod 50: settings (as in libgpod: 72 bytes of data).
     fn prefs_mhod(&self) -> Chunk {
         let mut d = vec![0u8; 72];
-        d[0] = 1; // actualización automática
+        d[0] = 1; // live updating
         d[1] = !self.rules.is_empty() as u8;
         let l = self.limit.unwrap_or(Limit { kind: LimitKind::Songs, value: 25, order: LimitOrder::Random });
         d[2] = self.limit.is_some() as u8;
@@ -548,7 +546,7 @@ impl SmartRules {
         mhod_leaf(50, d)
     }
 
-    /// Bloque "SLst" (mhod 51, y `container.smart_criteria` en iTunes).
+    /// "SLst" block (mhod 51, and `container.smart_criteria` in iTunes).
     pub fn to_slst(&self) -> Vec<u8> {
         let mut d = Vec::new();
         d.extend_from_slice(b"SLst");
@@ -562,9 +560,9 @@ impl SmartRules {
         d
     }
 
-    /// Lee las reglas de los mhod 50 y 51 de una lista.
+    /// Reads the rules from a playlist's mhod 50 and 51.
     fn from_mhods(prefs: &[u8], slst: &[u8]) -> Result<Self> {
-        let bad = || Error::Format("reglas de lista inteligente mal formadas".into());
+        let bad = || Error::Format("malformed smart playlist rules".into());
         if prefs.len() < 14 || slst.get(0..4) != Some(b"SLst") {
             return Err(bad());
         }
@@ -578,13 +576,13 @@ impl SmartRules {
             off += len;
         }
         if prefs[1] == 0 {
-            rules.clear(); // reglas desactivadas
+            rules.clear(); // rules disabled
         }
         let limit = if prefs[2] != 0 {
             let value = u32::from_le_bytes(prefs[8..12].try_into().unwrap());
             match (LimitKind::from_code(prefs[3]), LimitOrder::from_code(prefs[4], prefs[13] != 0)) {
                 (Some(kind), Some(order)) => Some(Limit { kind, value, order }),
-                _ => return fmt_err("límite de lista inteligente desconocido"),
+                _ => return fmt_err("unknown smart playlist limit"),
             }
         } else {
             None
@@ -593,9 +591,9 @@ impl SmartRules {
     }
 }
 
-// ---------------------------------------------------------------- evaluación
+// ---------------------------------------------------------------- evaluation
 
-/// Lo que hace falta saber de una canción para evaluar las reglas.
+/// What we need to know about a song to evaluate the rules.
 struct Song {
     dbid: u64,
     texts: HashMap<u32, String>,
@@ -684,7 +682,7 @@ impl Song {
     }
 }
 
-/// Canciones (dbid) que cumplen `rules`, en el orden de la biblioteca (o el del límite).
+/// Songs (dbid) that match `rules`, in library order (or in the limit's order).
 fn evaluate(rules: &SmartRules, songs: &[Song], lists: &HashMap<u64, HashSet<u64>>, now: i64) -> Vec<u64> {
     let mut hit: Vec<&Song> = songs
         .iter()
@@ -717,7 +715,7 @@ fn evaluate(rules: &SmartRules, songs: &[Song], lists: &HashMap<u64, HashSet<u64
         LimitOrder::HighestRating => hit.sort_by_key(|s| std::cmp::Reverse(s.rating)),
         LimitOrder::LowestRating => hit.sort_by_key(|s| s.rating),
     }
-    // Lo que cuenta cada canción y el total permitido, en unidades finas.
+    // What each song counts for and the allowed total, in fine-grained units.
     let (cap, cost): (u64, fn(&Song) -> u64) = match limit.kind {
         LimitKind::Songs => (limit.value as u64, |_| 1),
         LimitKind::Minutes => (limit.value as u64 * 60_000, |s| s.duration as u64),
@@ -740,7 +738,7 @@ fn evaluate(rules: &SmartRules, songs: &[Song], lists: &HashMap<u64, HashSet<u64
     out
 }
 
-/// Reglas de una lista (mhyp) si es inteligente.
+/// Rules of a playlist (mhyp), if it is a smart one.
 fn rules_of(p: &Chunk) -> Option<Result<SmartRules>> {
     let leaf = |t: u32| {
         p.children().iter().find(|c| &c.tag == b"mhod" && mhod_type(c) == t).and_then(|c| match &c.body {
@@ -753,14 +751,14 @@ fn rules_of(p: &Chunk) -> Option<Result<SmartRules>> {
     }
     Some(match (leaf(50), leaf(51)) {
         (Some(a), Some(b)) => SmartRules::from_mhods(&a, &b),
-        _ => fmt_err("lista inteligente sin ajustes o sin reglas"),
+        _ => fmt_err("smart playlist without settings or rules"),
     })
 }
 
 impl Ipod {
     fn songs(&self, db: &mut crate::writer::DbFile) -> Result<Vec<Song>> {
         let stats = self.stats()?;
-        let tracks = dataset_list(db, 1).ok_or_else(|| Error::Format("no hay lista de canciones".into()))?;
+        let tracks = dataset_list(db, 1).ok_or_else(|| Error::Format("no track list".into()))?;
         Ok(tracks
             .iter()
             .map(|t| {
@@ -791,12 +789,12 @@ impl Ipod {
             .collect())
     }
 
-    /// Canciones (dbid) de cada lista, para las reglas "está en la lista".
+    /// Songs (dbid) of every playlist, for "in playlist" rules.
     fn list_members(&self) -> Result<HashMap<u64, HashSet<u64>>> {
         Ok(self.playlists()?.into_iter().map(|p| (p.id, p.tracks.into_iter().collect())).collect())
     }
 
-    /// Canciones que tendría una lista con estas reglas (sin escribir nada).
+    /// Songs a playlist with these rules would have (writes nothing).
     pub fn preview_smart(&self, rules: &SmartRules) -> Result<Vec<u64>> {
         rules.check()?;
         let mut db = self.read_db()?;
@@ -804,27 +802,27 @@ impl Ipod {
         Ok(evaluate(rules, &songs, &self.list_members()?, crate::add::now_unix()))
     }
 
-    /// Crea una lista inteligente y devuelve su id.
+    /// Creates a smart playlist and returns its id.
     pub fn create_smart_playlist(&self, name: &str, rules: &SmartRules, rnd: &[u8; 23]) -> Result<u64> {
         let members = self.preview_smart(rules)?;
         let mhods = vec![rules.prefs_mhod(), mhod_leaf(51, rules.to_slst())];
         self.create_list(name, mhods, &members, rnd)
     }
 
-    /// Reglas de una lista inteligente.
+    /// Rules of a smart playlist.
     pub fn smart_rules(&self, id: u64) -> Result<SmartRules> {
         let mut db = self.read_db()?;
         let lists = any_lists(&mut db, id)?;
-        rules_of(lists[0]).unwrap_or_else(|| fmt_err("no es una lista inteligente"))
+        rules_of(lists[0]).unwrap_or_else(|| fmt_err("not a smart playlist"))
     }
 
-    /// Cambia las reglas de una lista inteligente y recalcula sus canciones.
+    /// Changes the rules of a smart playlist and recomputes its songs.
     pub fn set_smart_rules(&self, id: u64, rules: &SmartRules, rnd: &[u8; 23]) -> Result<usize> {
         rules.check()?;
         let mut db = self.read_db()?;
         for p in any_lists(&mut db, id)? {
             if !is_smart(p) {
-                return fmt_err("no es una lista inteligente");
+                return fmt_err("not a smart playlist");
             }
             for c in p.children_mut().unwrap().iter_mut().filter(|c| &c.tag == b"mhod") {
                 match mhod_type(c) {
@@ -837,8 +835,8 @@ impl Ipod {
         self.refresh_in(&mut db, Some(id), rnd).map(|r| r.first().map_or(0, |r| r.1))
     }
 
-    /// Vuelve a calcular las canciones de todas las listas inteligentes creadas por el
-    /// usuario. Devuelve (id, canciones) de cada una.
+    /// Recomputes the songs of every user-created smart playlist. Returns (id, song count)
+    /// for each one.
     pub fn refresh_smart_playlists(&self, rnd: &[u8; 23]) -> Result<Vec<(u64, usize)>> {
         let mut db = self.read_db()?;
         self.refresh_in(&mut db, None, rnd)
@@ -849,7 +847,7 @@ impl Ipod {
         let now = crate::add::now_unix();
         let songs = self.songs(db)?;
         let mut members = self.list_members()?;
-        // Listas a recalcular, con sus reglas (una vez por id).
+        // Playlists to recompute, with their rules (once per id).
         let mut todo: Vec<(u64, SmartRules)> = Vec::new();
         for kind in PLAYLIST_SETS {
             let Some(lists) = dataset_list(db, kind) else { continue };
@@ -865,7 +863,7 @@ impl Ipod {
         }
         if todo.is_empty() {
             if only.is_some() {
-                return fmt_err("no es una lista inteligente");
+                return fmt_err("not a smart playlist");
             }
             return Ok(Vec::new());
         }

@@ -1,4 +1,4 @@
-//! Alta de canciones sobre una copia de la base real (testdata/, no incluida en git).
+//! Adding tracks to a copy of the real database (testdata/, not in git).
 
 use ipodkit::audio::TrackInfo;
 use ipodkit::{hashab, Ipod};
@@ -49,7 +49,7 @@ fn check_consistent(ipod: &Ipod, expected: usize) {
     let master = db.podcast_playlists.iter().chain(&db.playlists).find(|p| p.is_master).unwrap();
     assert_eq!(master.track_ids.len(), expected);
 
-    // Cada mhit tiene su fila en item (dbid == pid) y su archivo de audio.
+    // Every mhit has its item row (dbid == pid) and its audio file.
     let lib = Connection::open(ipod.itlp_dir().join("Library.itdb")).unwrap();
     for t in &db.tracks {
         let title: String = lib.query_row("SELECT title FROM item WHERE pid = ?", [t.dbid as i64], |r| r.get(0)).unwrap();
@@ -65,7 +65,7 @@ fn check_consistent(ipod: &Ipod, expected: usize) {
 }
 
 #[test]
-fn anade_mp3_existente() {
+fn adds_existing_mp3() {
     let Some(f) = fixture("add1") else { return };
     let before = f.copy.database().unwrap().tracks.len();
     let info = TrackInfo::from_file(&f.mp3).unwrap();
@@ -75,7 +75,7 @@ fn anade_mp3_existente() {
     let file = f.copy.control_dir().join("Music").join(&added.location);
     assert_eq!(std::fs::metadata(file).unwrap().len(), std::fs::metadata(&f.mp3).unwrap().len());
 
-    // Álbum y artista ya existían: no se duplican.
+    // The album and artist already existed: they are not duplicated.
     let db = f.copy.database().unwrap();
     assert_eq!(db.albums.len(), 42);
     assert_eq!(db.artists.len(), 30);
@@ -85,7 +85,7 @@ fn anade_mp3_existente() {
 }
 
 #[test]
-fn anade_con_album_artista_genero_y_compositor_nuevos() {
+fn adds_with_new_album_artist_genre_and_composer() {
     let Some(f) = fixture("add2") else { return };
     let before = f.copy.database().unwrap().tracks.len();
     let lib_path = f.copy.itlp_dir().join("Library.itdb");
@@ -96,12 +96,12 @@ fn anade_con_album_artista_genero_y_compositor_nuevos() {
     };
 
     let mut info = TrackInfo::from_file(&f.mp3).unwrap();
-    info.title = "Canción de prueba".into();
-    info.artist = Some("Artista de Prueba".into());
+    info.title = "Test song".into();
+    info.artist = Some("Test Artist".into());
     info.album_artist = None;
-    info.album = Some("Álbum de Prueba".into());
-    info.genre = Some("Género de Prueba".into());
-    info.composer = Some("Compositor de Prueba".into());
+    info.album = Some("Test Album".into());
+    info.genre = Some("Test Genre".into());
+    info.composer = Some("Test Composer".into());
     f.copy.add_track(&f.mp3, &info, &hashab::LIBGPOD_RND).unwrap();
 
     check_consistent(&f.copy, before + 1);
@@ -114,7 +114,7 @@ fn anade_con_album_artista_genero_y_compositor_nuevos() {
     assert_eq!(count(&f.copy, "Library.itdb", "composer"), 21);
     assert_eq!(count(&f.copy, "Library.itdb", "track_artist"), 36);
 
-    // El orden relativo de las canciones existentes no cambia.
+    // The relative order of the existing tracks does not change.
     let c = Connection::open(&lib_path).unwrap();
     let after: std::collections::HashMap<i64, (i64, i64)> = c
         .prepare("SELECT pid, album_order, title_order FROM item")
@@ -125,7 +125,7 @@ fn anade_con_album_artista_genero_y_compositor_nuevos() {
         .collect();
     for (a, b) in orders_before.iter().zip(orders_before.iter().skip(1)) {
         let (x, y) = (after[&a.0], after[&b.0]);
-        assert_eq!(a.1.cmp(&b.1), x.0.cmp(&y.0), "orden de álbum alterado");
-        assert_eq!(a.2.cmp(&b.2), x.1.cmp(&y.1), "orden de título alterado");
+        assert_eq!(a.1.cmp(&b.1), x.0.cmp(&y.0), "album order changed");
+        assert_eq!(a.2.cmp(&b.2), x.1.cmp(&y.1), "title order changed");
     }
 }

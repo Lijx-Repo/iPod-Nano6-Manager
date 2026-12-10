@@ -1,6 +1,6 @@
-//! Escritura de iTunesDB / iTunesCDB a partir del árbol de bloques.
+//! Writes iTunesDB / iTunesCDB from the chunk tree.
 //!
-//! Orden (igual que libgpod): serializar → comprimir (iTunesCDB) → firmar la cabecera.
+//! Order (same as libgpod): serialize → compress (iTunesCDB) → sign the header.
 
 use crate::hashab;
 use crate::itunesdb::MHBD_HASHAB_OFFSET;
@@ -11,16 +11,16 @@ use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use std::io::{Read, Write};
 
-/// Archivo de base de datos: cabecera mhbd (cruda) + conjuntos mhsd.
+/// Database file: (raw) mhbd header + mhsd datasets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DbFile {
     pub header: Vec<u8>,
     pub datasets: Vec<Chunk>,
-    /// true para iTunesCDB (cuerpo comprimido con zlib).
+    /// true for iTunesCDB (zlib-compressed body).
     pub compressed: bool,
 }
 
-/// Datos para firmar con hashAB.
+/// Data for signing with hashAB.
 pub struct HashAbKey<'a> {
     pub uuid: &'a [u8; 8],
     pub rnd: &'a [u8; 23],
@@ -29,11 +29,11 @@ pub struct HashAbKey<'a> {
 impl DbFile {
     pub fn parse(file: &[u8]) -> Result<Self> {
         if file.len() < 12 || &file[..4] != b"mhbd" {
-            return fmt_err("no empieza por 'mhbd'");
+            return fmt_err("does not start with 'mhbd'");
         }
         let header_len = u32::from_le_bytes(file[4..8].try_into().unwrap()) as usize;
         if file.len() < header_len {
-            return fmt_err("cabecera mhbd truncada");
+            return fmt_err("truncated mhbd header");
         }
         let header = file[..header_len].to_vec();
         let rest = &file[header_len..];
@@ -47,12 +47,12 @@ impl DbFile {
         };
         let datasets = Chunk::parse_all(&body)?;
         if let Some(c) = datasets.iter().find(|c| &c.tag != b"mhsd") {
-            return fmt_err(format!("se esperaba mhsd y hay '{}'", c.tag_str()));
+            return fmt_err(format!("expected mhsd, found '{}'", c.tag_str()));
         }
         Ok(Self { header, datasets, compressed })
     }
 
-    /// Cuerpo sin comprimir (los mhsd seguidos).
+    /// Uncompressed body (the mhsd chunks back to back).
     pub fn body_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         for d in &self.datasets {
@@ -61,7 +61,7 @@ impl DbFile {
         out
     }
 
-    /// Genera el archivo completo. Si `key` es `Some`, firma la cabecera con hashAB.
+    /// Builds the complete file. If `key` is `Some`, signs the header with hashAB.
     pub fn to_file(&self, key: Option<HashAbKey>) -> Result<Vec<u8>> {
         let body = self.body_bytes();
         let payload = if self.compressed {
@@ -80,16 +80,16 @@ impl DbFile {
             }
         };
         set(&mut file, 0x14, self.datasets.len() as u32);
-        // En iTunesCDB el tamaño total es el del archivo ya comprimido.
+        // In iTunesCDB the total size is that of the already-compressed file.
         set(&mut file, 0x08, (hlen + payload.len()) as u32);
         file.extend_from_slice(&payload);
 
         if let Some(k) = key {
             if hlen < MHBD_HASHAB_OFFSET + hashab::SIGNATURE_LEN {
-                return fmt_err("la cabecera mhbd es demasiado corta para hashAB");
+                return fmt_err("mhbd header too short for hashAB");
             }
             file[MHBD_HASHAB_OFFSET..MHBD_HASHAB_OFFSET + hashab::SIGNATURE_LEN].fill(0);
-            let sha1 = hashab::itunesdb_sha1(&file).expect("cabecera mhbd válida");
+            let sha1 = hashab::itunesdb_sha1(&file).expect("valid mhbd header");
             let sig = hashab::compute(&sha1, k.uuid, k.rnd);
             file[MHBD_HASHAB_OFFSET..MHBD_HASHAB_OFFSET + hashab::SIGNATURE_LEN].copy_from_slice(&sig);
         }

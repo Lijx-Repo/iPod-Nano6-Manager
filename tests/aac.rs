@@ -1,5 +1,5 @@
-//! AAC/M4A: lectura y alta sobre una copia (testdata/, no incluido en git).
-//! testdata/audio/sleep_away.m4a se genera desde sleep_away.mp3 con el codificador AAC de Windows.
+//! AAC/M4A: reading and adding on a copy (testdata/, not in git).
+//! testdata/audio/sleep_away.m4a is generated from sleep_away.mp3 with the Windows AAC encoder.
 
 use ipodkit::audio::{AudioKind, TrackInfo};
 use ipodkit::writer::DbFile;
@@ -15,7 +15,7 @@ fn m4a() -> Option<PathBuf> {
 }
 
 #[test]
-fn lee_m4a() {
+fn reads_m4a() {
     let Some(p) = m4a() else { return };
     let info = TrackInfo::from_file(&p).unwrap();
     eprintln!("{info:?}");
@@ -23,7 +23,7 @@ fn lee_m4a() {
     assert_eq!(info.sample_rate, 44100);
     assert_eq!(info.channels, 2);
     assert!(info.bitrate_kbps > 64, "bitrate {}", info.bitrate_kbps);
-    assert!((info.duration_ms as i64 - 200_568).abs() < 500, "duración {}", info.duration_ms);
+    assert!((info.duration_ms as i64 - 200_568).abs() < 500, "duration {}", info.duration_ms);
 }
 
 struct Copy {
@@ -54,8 +54,8 @@ fn last_mhit(ipod: &Ipod) -> ipodkit::tree::Chunk {
 }
 
 #[test]
-fn anade_m4a_con_valores_de_aac() {
-    let (Some(p), Some(c)) = (m4a(), copy("alta")) else { return };
+fn adds_m4a_with_aac_values() {
+    let (Some(p), Some(c)) = (m4a(), copy("add")) else { return };
     let ipod = &c.ipod;
     let mut info = TrackInfo::from_file(&p).unwrap();
     info.title = "Sleep Away (AAC)".into();
@@ -66,7 +66,7 @@ fn anade_m4a_con_valores_de_aac() {
 
     // mhit
     let t = last_mhit(ipod);
-    assert_eq!(&t.header[0x18..0x1C], b" A4M", "marca 'M4A ' (u32 little-endian)");
+    assert_eq!(&t.header[0x18..0x1C], b" A4M", "marker 'M4A ' (u32 little-endian)");
     assert_eq!((t.header[0x1C], t.header[0x1D]), (0, 0));
     let db = ipod.database().unwrap();
     let tr = db.tracks.iter().find(|x| x.dbid == added.pid as u64).unwrap();
@@ -87,7 +87,7 @@ fn anade_m4a_con_valores_de_aac() {
         .unwrap();
     assert_eq!((ext, kid), (u32::from_be_bytes(*b"M4A ") as i64, 2));
 
-    // Un segundo AAC usa ya el primero como plantilla y la misma entrada de location_kind_map.
+    // A second AAC now uses the first one as its template and the same location_kind_map entry.
     info.title = "Sleep Away (AAC 2)".into();
     let added2 = ipod.add_track(&p, &info, RND).unwrap();
     let kid2: i64 = loc.query_row("SELECT kind_id FROM location WHERE item_pid = ?", [added2.pid], |r| r.get(0)).unwrap();
@@ -97,7 +97,7 @@ fn anade_m4a_con_valores_de_aac() {
     let t2 = last_mhit(ipod);
     assert_eq!((t2.header[0x1C], t2.header[0x1D]), (0, 0));
 
-    // Un MP3 sigue usando un MP3 de plantilla.
+    // An MP3 still uses an MP3 as its template.
     let mp3 = p.with_extension("mp3");
     let added3 = ipod.add_track(&mp3, &TrackInfo::from_file(&mp3).unwrap(), RND).unwrap();
     let t3 = last_mhit(ipod);

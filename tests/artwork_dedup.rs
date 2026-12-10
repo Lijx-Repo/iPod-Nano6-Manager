@@ -1,4 +1,4 @@
-//! Reutilización de portadas (testdata/, no incluido en git).
+//! Cover reuse (testdata/, not included in git).
 
 use ipodkit::artwork::{render_rgb565, rgb565_distance, ArtworkDb};
 use ipodkit::audio::TrackInfo;
@@ -16,9 +16,9 @@ fn data() -> Option<(Ipod, Vec<u8>)> {
     Some((Ipod::open(src).unwrap(), cover))
 }
 
-/// Exploración: distancia del JPEG de "Sleep Away" a cada imagen guardada por iTunes (50x50).
+/// Exploration: distance from the "Sleep Away" JPEG to each image stored by iTunes (50x50).
 #[test]
-fn distancias_portada_sleep_away() {
+fn sleep_away_cover_distances() {
     let Some((ipod, cover)) = data() else { return };
     let db = ArtworkDb::parse(&std::fs::read(ipod.artwork_dir().join("ArtworkDB")).unwrap()).unwrap();
     let ours = render_rgb565(&image::load_from_memory(&cover).unwrap(), 50, 50);
@@ -33,18 +33,18 @@ fn distancias_portada_sleep_away() {
         .collect();
     d.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     for (dist, id, size) in d.iter().take(5) {
-        eprintln!("imagen {id}: distancia {dist:.2}, tamaño original+1 {size}");
+        eprintln!("image {id}: distance {dist:.2}, original size+1 {size}");
     }
-    assert_eq!(d[0].1, 101, "la más parecida debería ser la de Bob Acri");
+    assert_eq!(d[0].1, 101, "the closest one should be Bob Acri's");
     assert!(d[0].0 < ipodkit::artwork::MATCH_THRESHOLD && d[1].0 > ipodkit::artwork::MATCH_THRESHOLD);
 }
 
 #[test]
-fn encuentra_la_portada_de_itunes() {
+fn finds_the_itunes_cover() {
     let Some((ipod, cover)) = data() else { return };
     let db = ArtworkDb::parse(&std::fs::read(ipod.artwork_dir().join("ArtworkDB")).unwrap()).unwrap();
     assert_eq!(db.find_existing(&ipod.artwork_dir(), &cover, &[]).unwrap(), Some(101));
-    // Otra imagen (la misma portada re-codificada en PNG) no tiene el mismo tamaño original.
+    // Another image (the same cover re-encoded as PNG) does not have the same original size.
     let png = {
         let mut v = Vec::new();
         image::load_from_memory(&cover).unwrap().write_to(&mut std::io::Cursor::new(&mut v), image::ImageFormat::Png).unwrap();
@@ -54,7 +54,7 @@ fn encuentra_la_portada_de_itunes() {
 }
 
 #[test]
-fn anadir_reutiliza_la_portada() {
+fn adding_reuses_the_cover() {
     let Some((ipod, _)) = data() else { return };
     let mp3 = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/audio/sleep_away.mp3");
     let dir = std::env::temp_dir().join(format!("ipodkit-dedup-{}", std::process::id()));
@@ -67,11 +67,11 @@ fn anadir_reutiliza_la_portada() {
     let added = copy.add_track(&mp3, &info, &ipodkit::hashab::LIBGPOD_RND).unwrap();
     assert_eq!(added.artwork, Some((101, true)));
 
-    // Ni ArtworkDB ni los .ithmb cambian.
+    // Neither ArtworkDB nor the .ithmb files change.
     for (f, b) in files.iter().zip(&before) {
-        assert!(&std::fs::read(copy.artwork_dir().join(f)).unwrap() == b, "{f} ha cambiado");
+        assert!(&std::fs::read(copy.artwork_dir().join(f)).unwrap() == b, "{f} has changed");
     }
-    // La canción apunta a la imagen 101 en iTunesCDB y en SQLite.
+    // The track points to image 101 in iTunesCDB and in SQLite.
     let raw = ipodkit::writer::DbFile::parse(&std::fs::read(copy.itunesdb_path().unwrap()).unwrap()).unwrap();
     let mhit = raw.datasets.iter().find(|d| d.header_u32(12) == Some(1)).unwrap().children()[0].children().last().unwrap().clone();
     assert_eq!(mhit.header_u32(0x160), Some(101));

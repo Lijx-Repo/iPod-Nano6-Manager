@@ -1,12 +1,12 @@
-//! Valoraciones y reproducciones.
+//! Ratings and play counts.
 //!
-//! Al escuchar, el iPod solo actualiza `Dynamic.itdb` (tabla `item_stats`): reproducciones,
-//! saltos y fechas. iTunesCDB se queda con los valores de la última vez que se escribió. Por
-//! eso aquí se lee de `item_stats` y, al escribir, se actualizan las dos bases.
+//! During playback the iPod only updates `Dynamic.itdb` (table `item_stats`): plays, skips
+//! and dates. iTunesCDB keeps the values from the last time it was written. That is why
+//! this module reads from `item_stats` and, when writing, updates both databases.
 //!
-//! `play_count_user_original` es el número de reproducciones en el último "sincronizado":
-//! la diferencia con `play_count_user` son las reproducciones nuevas hechas en el iPod
-//! (`new_plays`). `mark_stats_synced` las da por recogidas, como hace iTunes.
+//! `play_count_user_original` is the play count at the last "sync": the difference from
+//! `play_count_user` is the new plays made on the iPod (`new_plays`). `mark_stats_synced`
+//! marks them as collected, like iTunes does.
 
 use crate::add::{dataset_list, hu64, set_u32, set_u8, CF_EPOCH};
 use crate::writer::{DbFile, HashAbKey};
@@ -14,17 +14,17 @@ use crate::{Error, Ipod, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 
-/// Valoración y reproducciones de una canción (tal como las lleva el iPod).
+/// Rating and play counts of a track (as the iPod keeps them).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TrackStats {
-    /// 0-100, 20 por estrella.
+    /// 0-100, 20 per star.
     pub rating: u8,
     pub play_count: u32,
     pub skip_count: u32,
-    /// Segundos Unix (UTC). `None` si no se ha reproducido o saltado nunca.
+    /// Unix seconds (UTC). `None` if never played or skipped.
     pub last_played: Option<i64>,
     pub last_skipped: Option<i64>,
-    /// Reproducciones y saltos hechos en el iPod desde el último `mark_stats_synced`.
+    /// Plays and skips made on the iPod since the last `mark_stats_synced`.
     pub new_plays: u32,
     pub new_skips: u32,
 }
@@ -55,7 +55,7 @@ impl Ipod {
         Ok(Connection::open(self.itlp_dir().join("Dynamic.itdb"))?)
     }
 
-    /// Valoración y reproducciones de todas las canciones, por dbid.
+    /// Rating and play counts of every track, by dbid.
     pub fn stats(&self) -> Result<HashMap<u64, TrackStats>> {
         let c = self.dynamic_db()?;
         let mut s = c.prepare(&format!("SELECT {COLS} FROM item_stats"))?;
@@ -63,7 +63,7 @@ impl Ipod {
         Ok(v)
     }
 
-    /// Valoración y reproducciones de una canción.
+    /// Rating and play counts of one track.
     pub fn track_stats(&self, dbid: u64) -> Result<TrackStats> {
         self.ensure_track(dbid)?;
         let c = self.dynamic_db()?;
@@ -73,10 +73,10 @@ impl Ipod {
             .unwrap_or_default())
     }
 
-    /// Pone la valoración (0-100 en pasos de 20: 0 = sin valorar, 100 = cinco estrellas).
+    /// Sets the rating (0-100 in steps of 20: 0 = unrated, 100 = five stars).
     pub fn set_rating(&self, dbid: u64, rating: u8, rnd: &[u8; 23]) -> Result<()> {
         if rating > 100 || rating % 20 != 0 {
-            return Err(Error::Format(format!("valoración {rating}: debe ser 0, 20, 40, 60, 80 o 100")));
+            return Err(Error::Format(format!("rating {rating}: must be 0, 20, 40, 60, 80 or 100")));
         }
         self.update_track(dbid, rnd, |t| set_u8(t, 0x1F, rating), |c| {
             c.execute(
@@ -87,8 +87,8 @@ impl Ipod {
         })
     }
 
-    /// Fija las reproducciones y los saltos (p. ej. los de la biblioteca del PC, o 0 para
-    /// reiniciarlos). Pasan a ser la referencia: `new_plays` y `new_skips` quedan a 0.
+    /// Sets the play and skip counts (e.g. those from the PC library, or 0 to reset them).
+    /// They become the baseline: `new_plays` and `new_skips` end up at 0.
     pub fn set_play_counts(&self, dbid: u64, plays: u32, skips: u32, rnd: &[u8; 23]) -> Result<()> {
         self.update_track(
             dbid,
@@ -115,8 +115,8 @@ impl Ipod {
         )
     }
 
-    /// Da por recogidas las reproducciones y saltos nuevos de todas las canciones (como
-    /// iTunes al sincronizar). Devuelve cuántas canciones tenían alguno.
+    /// Marks the new plays and skips of every track as collected (as iTunes does when
+    /// syncing). Returns how many tracks had any.
     pub fn mark_stats_synced(&self) -> Result<usize> {
         let c = self.dynamic_db()?;
         let n = c.execute(
@@ -132,11 +132,11 @@ impl Ipod {
         if self.database()?.tracks.iter().any(|t| t.dbid == dbid) {
             Ok(())
         } else {
-            Err(Error::NotFound(format!("canción con dbid {dbid:#x}")))
+            Err(Error::NotFound(format!("track with dbid {dbid:#x}")))
         }
     }
 
-    /// Cambia el mhit de `dbid` y su fila de `item_stats` (creándola si falta).
+    /// Changes the mhit of `dbid` and its `item_stats` row (creating it if missing).
     fn update_track(
         &self,
         dbid: u64,
@@ -149,7 +149,7 @@ impl Ipod {
         let mut db = DbFile::parse(&std::fs::read(&path)?)?;
         let t = dataset_list(&mut db, 1)
             .and_then(|l| l.iter_mut().find(|t| hu64(t, 0x70) == dbid))
-            .ok_or_else(|| Error::NotFound(format!("canción con dbid {dbid:#x}")))?;
+            .ok_or_else(|| Error::NotFound(format!("track with dbid {dbid:#x}")))?;
         mhit(t);
         let mut c = self.dynamic_db()?;
         let tx = c.transaction()?;

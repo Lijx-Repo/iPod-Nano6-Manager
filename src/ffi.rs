@@ -1,12 +1,12 @@
-//! API en C de ipodkit. La documentación para quien la usa está en `include/ipodkit.h`.
+//! C API of ipodkit. The documentation for users is in `include/ipodkit.h`.
 //!
-//! Convenciones:
-//! - Los textos van en UTF-8 terminados en NUL.
-//! - Las funciones devuelven un código `IPODKIT_*` (0 = bien). El mensaje del último error del
-//!   hilo se lee con `ipodkit_last_error()`.
-//! - Lo que devuelve la biblioteca se libera con su función `*_free`. Los textos de una lista
-//!   valen mientras no se libere la lista.
-//! - Ningún pánico de Rust cruza la frontera: se convierte en `IPODKIT_ERR_INTERNAL`.
+//! Conventions:
+//! - Strings are NUL-terminated UTF-8.
+//! - Functions return an `IPODKIT_*` code (0 = success). The message of the thread's last
+//!   error is read with `ipodkit_last_error()`.
+//! - Whatever the library returns is released with its `*_free` function. Strings inside a
+//!   list stay valid until the list is freed.
+//! - No Rust panic crosses the boundary: it becomes `IPODKIT_ERR_INTERNAL`.
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -33,9 +33,9 @@ pub const IPODKIT_ERR_DATABASE: c_int = 5;
 pub const IPODKIT_ERR_DEVICE: c_int = 6;
 pub const IPODKIT_ERR_INTERNAL: c_int = 7;
 
-/// Valor de los números de `ipodkit_track_edit` que significa "no cambiar".
+/// Value for the numbers of `ipodkit_track_edit` that means "keep unchanged".
 pub const IPODKIT_KEEP: i32 = -1;
-/// Tipos de contenido (`media_kind`).
+/// Media kinds (`media_kind`).
 pub const IPODKIT_MEDIA_MUSIC: i32 = 1;
 pub const IPODKIT_MEDIA_PODCAST: i32 = 4;
 pub const IPODKIT_MEDIA_AUDIOBOOK: i32 = 8;
@@ -46,11 +46,11 @@ fn media_kind(v: i32) -> R<Option<crate::audio::MediaKind>> {
         v => crate::audio::MediaKind::from_code(v.max(0) as u32)
             .filter(|_| v > 0)
             .map(Some)
-            .ok_or_else(|| Fail::Arg(format!("media_kind = {v}: usa IPODKIT_MEDIA_* o IPODKIT_KEEP"))),
+            .ok_or_else(|| Fail::Arg(format!("media_kind = {v}: use IPODKIT_MEDIA_* or IPODKIT_KEEP"))),
     }
 }
 
-// ---------------------------------------------------------------- errores
+// ---------------------------------------------------------------- errors
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
@@ -89,7 +89,7 @@ fn code(e: &Error) -> c_int {
     }
 }
 
-/// Ejecuta `f` sin dejar escapar pánicos y traduce el resultado a un código.
+/// Runs `f` without letting panics escape and turns the result into a code.
 fn guard(f: impl FnOnce() -> R<()>) -> c_int {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(())) => {
@@ -110,7 +110,7 @@ fn guard(f: impl FnOnce() -> R<()>) -> c_int {
                 .map(|s| s.to_string())
                 .or_else(|| p.downcast_ref::<String>().cloned())
                 .unwrap_or_default();
-            set_error(&format!("error interno de ipodkit: {m}"));
+            set_error(&format!("ipodkit internal error: {m}"));
             IPODKIT_ERR_INTERNAL
         }
     }
@@ -118,9 +118,9 @@ fn guard(f: impl FnOnce() -> R<()>) -> c_int {
 
 unsafe fn text<'a>(p: *const c_char, what: &str) -> R<&'a str> {
     if p.is_null() {
-        return Err(Fail::Arg(format!("{what} es NULL")));
+        return Err(Fail::Arg(format!("{what} is NULL")));
     }
-    CStr::from_ptr(p).to_str().map_err(|_| Fail::Arg(format!("{what} no es UTF-8 válido")))
+    CStr::from_ptr(p).to_str().map_err(|_| Fail::Arg(format!("{what} is not valid UTF-8")))
 }
 
 unsafe fn opt_text<'a>(p: *const c_char, what: &str) -> R<Option<&'a str>> {
@@ -132,7 +132,7 @@ unsafe fn opt_text<'a>(p: *const c_char, what: &str) -> R<Option<&'a str>> {
 }
 
 unsafe fn handle<'a, T>(p: *const T, what: &str) -> R<&'a T> {
-    p.as_ref().ok_or_else(|| Fail::Arg(format!("{what} es NULL")))
+    p.as_ref().ok_or_else(|| Fail::Arg(format!("{what} is NULL")))
 }
 
 unsafe fn put<T>(p: *mut T, v: T) {
@@ -153,20 +153,20 @@ fn cptr(s: &Option<CString>) -> *const c_char {
     s.as_ref().map_or(ptr::null(), |s| s.as_ptr())
 }
 
-/// Mensaje del último error en este hilo ("" si la última llamada fue bien). Vale hasta la
-/// siguiente llamada a ipodkit en el mismo hilo; no hay que liberarlo.
+/// Message of the last error on this thread ("" if the last call succeeded). Valid until the
+/// next ipodkit call on the same thread; do not free it.
 #[no_mangle]
 pub extern "C" fn ipodkit_last_error() -> *const c_char {
     LAST_ERROR.with(|e| e.borrow().as_ptr())
 }
 
-/// Versión de la biblioteca ("0.1.0"). No hay que liberarla.
+/// Library version ("0.1.0"). Do not free it.
 #[no_mangle]
 pub extern "C" fn ipodkit_version() -> *const c_char {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
 }
 
-/// Libera un texto devuelto por ipodkit.
+/// Frees a string returned by ipodkit.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_string_free(s: *mut c_char) {
     if !s.is_null() {
@@ -176,12 +176,12 @@ pub unsafe extern "C" fn ipodkit_string_free(s: *mut c_char) {
 
 // ---------------------------------------------------------------- iPod
 
-/// Abre el iPod montado en `root` (la carpeta que contiene `iPod_Control`, p. ej. "F:\\").
+/// Opens the iPod mounted at `root` (the folder that contains `iPod_Control`, e.g. "F:\\").
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_open(root: *const c_char, out: *mut *mut Ipod) -> c_int {
     guard(|| {
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         let ipod = Ipod::open(text(root, "root")?)?;
         out.write(Box::into_raw(Box::new(ipod)));
@@ -189,7 +189,7 @@ pub unsafe extern "C" fn ipodkit_open(root: *const c_char, out: *mut *mut Ipod) 
     })
 }
 
-/// Cierra un iPod abierto con `ipodkit_open`. Admite NULL.
+/// Closes an iPod opened with `ipodkit_open`. NULL is allowed.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_close(ipod: *mut Ipod) {
     if !ipod.is_null() {
@@ -197,8 +197,8 @@ pub unsafe extern "C" fn ipodkit_close(ipod: *mut Ipod) {
     }
 }
 
-/// Modelo ("iPod nano (6ª generación)") y número de serie (puede ser NULL). Liberar con
-/// `ipodkit_string_free`. Cualquiera de los dos punteros de salida puede ser NULL.
+/// Model (e.g. "iPod nano (6th generation)") and serial number (may be NULL). Free with
+/// `ipodkit_string_free`. Either output pointer may be NULL.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_device_info(ipod: *const Ipod, model: *mut *mut c_char, serial: *mut *mut c_char) -> c_int {
     guard(|| {
@@ -209,7 +209,7 @@ pub unsafe extern "C" fn ipodkit_device_info(ipod: *const Ipod, model: *mut *mut
     })
 }
 
-/// Comprueba las firmas (Locations.itdb.cbk e iTunesCDB). Cada salida puede ser NULL.
+/// Checks the signatures (Locations.itdb.cbk and iTunesCDB). Each output may be NULL.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_verify(ipod: *const Ipod, cbk_ok: *mut bool, itunesdb_ok: *mut bool) -> c_int {
     guard(|| {
@@ -220,15 +220,15 @@ pub unsafe extern "C" fn ipodkit_verify(ipod: *const Ipod, cbk_ok: *mut bool, it
     })
 }
 
-// ---------------------------------------------------------------- lotes
+// ---------------------------------------------------------------- batches
 
-/// Abre un lote: copia la base a una carpeta temporal para hacer muchas operaciones y
-/// escribirlas en el iPod de una vez. Ver `ipodkit_batch_ipod`.
+/// Begins a batch: copies the database to a temporary folder so many operations can be made
+/// and written to the iPod at once. See `ipodkit_batch_ipod`.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_batch_begin(ipod: *const Ipod, out: *mut *mut Batch) -> c_int {
     guard(|| {
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         let b = handle(ipod, "ipod")?.batch()?;
         out.write(Box::into_raw(Box::new(b)));
@@ -236,27 +236,27 @@ pub unsafe extern "C" fn ipodkit_batch_begin(ipod: *const Ipod, out: *mut *mut B
     })
 }
 
-/// El iPod de trabajo del lote: se usa con las funciones normales. Vale hasta cerrar el lote
-/// y no se cierra con `ipodkit_close`.
+/// The batch's working iPod, used with the regular functions. Valid until the batch is closed;
+/// do not close it with `ipodkit_close`.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_batch_ipod(batch: *const Batch) -> *const Ipod {
     batch.as_ref().map_or(ptr::null(), |b| &**b as *const Ipod)
 }
 
-/// Escribe en el iPod los cambios del lote y lo cierra (también si falla).
+/// Writes the batch's changes to the iPod and closes the batch (even if it fails).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_batch_commit(batch: *mut Batch) -> c_int {
     guard(|| {
         if batch.is_null() {
-            return Err(Fail::Arg("batch es NULL".into()));
+            return Err(Fail::Arg("batch is NULL".into()));
         }
         Box::from_raw(batch).commit()?;
         Ok(())
     })
 }
 
-/// Descarta el lote (el iPod queda como estaba y se borra el audio copiado) y lo cierra.
-/// Admite NULL.
+/// Discards the batch (the iPod is left as it was and the copied audio is deleted) and closes
+/// it. NULL is allowed.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_batch_abort(batch: *mut Batch) -> c_int {
     guard(|| {
@@ -267,10 +267,10 @@ pub unsafe extern "C" fn ipodkit_batch_abort(batch: *mut Batch) -> c_int {
     })
 }
 
-// ---------------------------------------------------------------- canciones
+// ---------------------------------------------------------------- tracks
 
-/// Datos de una canción. Los textos son NULL si el campo está vacío y valen mientras viva la
-/// lista de la que salen.
+/// A track's metadata. Strings are NULL if the field is empty and stay valid while the list
+/// they come from lives.
 #[repr(C)]
 pub struct IpodkitTrack {
     pub id: u32,
@@ -282,11 +282,11 @@ pub struct IpodkitTrack {
     pub genre: *const c_char,
     pub composer: *const c_char,
     pub comment: *const c_char,
-    /// "MP3" o "M4A".
+    /// "MP3" or "M4A".
     pub filetype: *const c_char,
-    /// Ruta en el iPod, p. ej. ":iPod_Control:Music:F01:ABCD.mp3".
+    /// Path on the iPod, e.g. ":iPod_Control:Music:F01:ABCD.mp3".
     pub ipod_path: *const c_char,
-    /// Ruta completa del archivo en este equipo, p. ej. "F:\\iPod_Control\\Music\\F01\\ABCD.mp3".
+    /// Full path of the file on this computer, e.g. "F:\\iPod_Control\\Music\\F01\\ABCD.mp3".
     pub file_path: *const c_char,
     pub year: u32,
     pub track_number: u32,
@@ -297,21 +297,21 @@ pub struct IpodkitTrack {
     pub bitrate_kbps: u32,
     pub sample_rate: u32,
     pub size_bytes: u32,
-    /// Reproducciones (las que lleva el iPod, Dynamic.itdb).
+    /// Play count (as recorded on the iPod, Dynamic.itdb).
     pub play_count: u32,
-    /// 0-100 (20 por estrella).
+    /// 0-100 (20 per star).
     pub rating: u32,
-    /// Fechas en segundos Unix (UTC); 0 si no hay.
+    /// Dates in Unix seconds (UTC); 0 if none.
     pub time_added: i64,
     pub last_played: i64,
-    /// Id de la imagen de portada (0 = sin portada). Ver `ipodkit_track_artwork`.
+    /// Artwork image id (0 = no artwork). See `ipodkit_track_artwork`.
     pub artwork_id: u32,
     pub skip_count: u32,
-    /// Reproducciones y saltos hechos en el iPod desde el último `ipodkit_mark_stats_synced`.
+    /// Plays and skips made on the iPod since the last `ipodkit_mark_stats_synced`.
     pub new_plays: u32,
     pub new_skips: u32,
     pub last_skipped: i64,
-    /// IPODKIT_MEDIA_MUSIC, _PODCAST o _AUDIOBOOK (otros valores: vídeo, etc.).
+    /// IPODKIT_MEDIA_MUSIC, _PODCAST or _AUDIOBOOK (other values: video, etc.).
     pub media_kind: u32,
 }
 
@@ -321,7 +321,7 @@ struct OwnedTrack {
     s: [Option<CString>; 10],
 }
 
-/// Lista de canciones (opaca).
+/// List of tracks (opaque).
 pub struct IpodkitTracks {
     items: Vec<OwnedTrack>,
 }
@@ -357,12 +357,12 @@ fn owned_tracks(ipod: &Ipod, tracks: Vec<Track>) -> R<Box<IpodkitTracks>> {
     Ok(Box::new(IpodkitTracks { items }))
 }
 
-/// Todas las canciones del iPod, en el orden de la base de datos.
+/// All tracks on the iPod, in database order.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_list_tracks(ipod: *const Ipod, out: *mut *mut IpodkitTracks) -> c_int {
     guard(|| {
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         let ipod = handle(ipod, "ipod")?;
         out.write(Box::into_raw(owned_tracks(ipod, ipod.database()?.tracks)?));
@@ -370,12 +370,12 @@ pub unsafe extern "C" fn ipodkit_list_tracks(ipod: *const Ipod, out: *mut *mut I
     })
 }
 
-/// Canciones cuyo id es `query` o cuyo título contiene `query` (sin distinguir mayúsculas).
+/// Tracks whose id is `query` or whose title contains `query` (case-insensitive).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_find_tracks(ipod: *const Ipod, query: *const c_char, out: *mut *mut IpodkitTracks) -> c_int {
     guard(|| {
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         let ipod = handle(ipod, "ipod")?;
         let found = ipod.find_tracks(text(query, "query")?)?;
@@ -384,24 +384,24 @@ pub unsafe extern "C" fn ipodkit_find_tracks(ipod: *const Ipod, query: *const c_
     })
 }
 
-/// Número de canciones de la lista (0 si es NULL).
+/// Number of tracks in the list (0 if NULL).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_tracks_count(list: *const IpodkitTracks) -> usize {
     list.as_ref().map_or(0, |l| l.items.len())
 }
 
-/// Copia en `out` los datos de la canción `index` de la lista.
+/// Copies the metadata of track `index` of the list into `out`.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_tracks_get(list: *const IpodkitTracks, index: usize, out: *mut IpodkitTrack) -> c_int {
     guard(|| {
         let l = handle(list, "list")?;
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         let o = l
             .items
             .get(index)
-            .ok_or_else(|| Fail::Arg(format!("índice {index} fuera de la lista ({} canciones)", l.items.len())))?;
+            .ok_or_else(|| Fail::Arg(format!("index {index} out of range ({} tracks)", l.items.len())))?;
         let (t, s, st) = (&o.t, &o.s, &o.st);
         out.write(IpodkitTrack {
             id: t.id,
@@ -440,7 +440,7 @@ pub unsafe extern "C" fn ipodkit_tracks_get(list: *const IpodkitTracks, index: u
     })
 }
 
-/// Libera una lista de canciones. Admite NULL.
+/// Frees a track list. NULL is allowed.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_tracks_free(list: *mut IpodkitTracks) {
     if !list.is_null() {
@@ -448,20 +448,20 @@ pub unsafe extern "C" fn ipodkit_tracks_free(list: *mut IpodkitTracks) {
     }
 }
 
-/// Resultado de `ipodkit_add_track`.
+/// Result of `ipodkit_add_track`.
 #[repr(C)]
 pub struct IpodkitAdded {
     pub id: u32,
     pub dbid: u64,
-    /// Id de la imagen de portada (0 si no tiene).
+    /// Artwork image id (0 if none).
     pub artwork_id: u32,
-    /// La portada ya estaba en el iPod y se ha reutilizado.
+    /// The artwork was already on the iPod and has been reused.
     pub artwork_reused: bool,
 }
 
-/// Copia al iPod un MP3, AAC o Apple Lossless (.m4a/.m4b) y lo añade a la biblioteca con los
-/// datos de sus etiquetas. `title` y `artwork_path` (JPEG/PNG) son opcionales (NULL) y
-/// sustituyen al título y a la portada del archivo. `out` puede ser NULL.
+/// Copies an MP3, AAC or Apple Lossless file (.m4a/.m4b) to the iPod and adds it to the
+/// library using its tags. `title` and `artwork_path` (JPEG/PNG) are optional (NULL) and
+/// replace the file's title and artwork. `out` may be NULL.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_add_track(
     ipod: *const Ipod,
@@ -473,8 +473,8 @@ pub unsafe extern "C" fn ipodkit_add_track(
     ipodkit_add_track_as(ipod, audio_path, title, artwork_path, IPODKIT_KEEP, out)
 }
 
-/// Como `ipodkit_add_track`, indicando el tipo de contenido (IPODKIT_MEDIA_*); con
-/// IPODKIT_KEEP se deduce del archivo (.m4b = audiolibro; si no, música).
+/// Like `ipodkit_add_track`, with an explicit media kind (IPODKIT_MEDIA_*); with
+/// IPODKIT_KEEP it is inferred from the file (.m4b = audiobook; otherwise music).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_add_track_as(
     ipod: *const Ipod,
@@ -511,9 +511,9 @@ pub unsafe extern "C" fn ipodkit_add_track_as(
     })
 }
 
-/// Cambios para `ipodkit_edit_track`. Inicializar con `ipodkit_track_edit_init`.
-/// Textos: NULL = no cambiar, "" = borrar. Números: IPODKIT_KEEP (-1) = no cambiar.
-/// `artwork_path`: NULL = no cambiar, "" = quitar la portada, ruta = nueva portada (JPEG/PNG).
+/// Changes for `ipodkit_edit_track`. Initialise with `ipodkit_track_edit_init`.
+/// Strings: NULL = keep, "" = clear. Numbers: IPODKIT_KEEP (-1) = keep.
+/// `artwork_path`: NULL = keep, "" = remove the artwork, path = new artwork (JPEG/PNG).
 #[repr(C)]
 pub struct IpodkitTrackEdit {
     pub title: *const c_char,
@@ -529,11 +529,11 @@ pub struct IpodkitTrackEdit {
     pub disc_number: i32,
     pub disc_count: i32,
     pub artwork_path: *const c_char,
-    /// IPODKIT_MEDIA_* o IPODKIT_KEEP.
+    /// IPODKIT_MEDIA_* or IPODKIT_KEEP.
     pub media_kind: i32,
 }
 
-/// Deja `edit` sin cambios (textos a NULL, números a IPODKIT_KEEP).
+/// Resets `edit` to "no changes" (strings to NULL, numbers to IPODKIT_KEEP).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_track_edit_init(edit: *mut IpodkitTrackEdit) {
     put(
@@ -565,7 +565,7 @@ unsafe fn to_edit(e: &IpodkitTrackEdit) -> R<TrackEdit> {
         match v {
             IPODKIT_KEEP => Ok(None),
             v if v >= 0 => Ok(Some(v as u32)),
-            v => Err(Fail::Arg(format!("{what} = {v}: usa un valor >= 0 o IPODKIT_KEEP"))),
+            v => Err(Fail::Arg(format!("{what} = {v}: use a value >= 0 or IPODKIT_KEEP"))),
         }
     };
     let artwork = match opt_text(e.artwork_path, "artwork_path")? {
@@ -591,7 +591,7 @@ unsafe fn to_edit(e: &IpodkitTrackEdit) -> R<TrackEdit> {
     })
 }
 
-/// Cambia los datos de la canción `dbid`. Lo no indicado se conserva.
+/// Changes the metadata of track `dbid`. Anything not set is kept.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_edit_track(ipod: *const Ipod, dbid: u64, edit: *const IpodkitTrackEdit) -> c_int {
     guard(|| {
@@ -602,7 +602,7 @@ pub unsafe extern "C" fn ipodkit_edit_track(ipod: *const Ipod, dbid: u64, edit: 
     })
 }
 
-/// Quita la canción `dbid` del iPod (base de datos, listas y archivo).
+/// Removes track `dbid` from the iPod (database, playlists and file).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_remove_track(ipod: *const Ipod, dbid: u64) -> c_int {
     guard(|| {
@@ -611,20 +611,20 @@ pub unsafe extern "C" fn ipodkit_remove_track(ipod: *const Ipod, dbid: u64) -> c
     })
 }
 
-// ---------------------------------------------------------------- valoraciones y reproducciones
+// ---------------------------------------------------------------- ratings and play counts
 
-/// Pone la valoración: 0 (sin valorar), 20, 40, 60, 80 o 100 (cinco estrellas).
+/// Sets the rating: 0 (unrated), 20, 40, 60, 80 or 100 (five stars).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_set_rating(ipod: *const Ipod, dbid: u64, rating: u32) -> c_int {
     guard(|| {
-        let r = u8::try_from(rating).map_err(|_| Fail::Arg(format!("valoración {rating} fuera de 0-100")))?;
+        let r = u8::try_from(rating).map_err(|_| Fail::Arg(format!("rating {rating} outside 0-100")))?;
         handle(ipod, "ipod")?.set_rating(dbid, r, &LIBGPOD_RND)?;
         Ok(())
     })
 }
 
-/// Fija reproducciones y saltos (p. ej. 0 para reiniciarlos); quedan como referencia, con
-/// `new_plays` y `new_skips` a 0.
+/// Sets the play and skip counts (e.g. 0 to reset them); they become the baseline, with
+/// `new_plays` and `new_skips` at 0.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_set_play_counts(ipod: *const Ipod, dbid: u64, plays: u32, skips: u32) -> c_int {
     guard(|| {
@@ -633,8 +633,8 @@ pub unsafe extern "C" fn ipodkit_set_play_counts(ipod: *const Ipod, dbid: u64, p
     })
 }
 
-/// Da por recogidas las reproducciones y saltos nuevos de todas las canciones (como iTunes
-/// al sincronizar). `out_count` (puede ser NULL) recibe cuántas canciones tenían alguno.
+/// Marks the new plays and skips of every track as collected (as iTunes does when syncing).
+/// `out_count` (may be NULL) receives how many tracks had any.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_mark_stats_synced(ipod: *const Ipod, out_count: *mut usize) -> c_int {
     guard(|| {
@@ -644,20 +644,20 @@ pub unsafe extern "C" fn ipodkit_mark_stats_synced(ipod: *const Ipod, out_count:
     })
 }
 
-// ---------------------------------------------------------------- portadas
+// ---------------------------------------------------------------- artwork
 
-/// Portada de una canción (opaca).
+/// A track's artwork (opaque).
 pub struct IpodkitImage {
     cover: crate::artwork::Cover,
 }
 
-/// Portada de la canción `dbid`. Si no tiene, devuelve IPODKIT_OK y deja `*out` a NULL.
-/// Se elige el tamaño menor que mida al menos `min_size` píxeles de ancho (0 = el mayor).
+/// Artwork of track `dbid`. If it has none, returns IPODKIT_OK and sets `*out` to NULL.
+/// The smallest size at least `min_size` pixels wide is chosen (0 = the largest).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_track_artwork(ipod: *const Ipod, dbid: u64, min_size: u32, out: *mut *mut IpodkitImage) -> c_int {
     guard(|| {
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         out.write(ptr::null_mut());
         if let Some(cover) = handle(ipod, "ipod")?.track_artwork(dbid, min_size)? {
@@ -667,7 +667,7 @@ pub unsafe extern "C" fn ipodkit_track_artwork(ipod: *const Ipod, dbid: u64, min
     })
 }
 
-/// Tamaño de la imagen. Las salidas pueden ser NULL.
+/// Image size. The outputs may be NULL.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_image_size(img: *const IpodkitImage, width: *mut u32, height: *mut u32) {
     if let Some(i) = img.as_ref() {
@@ -676,7 +676,7 @@ pub unsafe extern "C" fn ipodkit_image_size(img: *const IpodkitImage, width: *mu
     }
 }
 
-/// Píxeles RGB (3 bytes por píxel, fila a fila, sin relleno). Valen mientras viva la imagen.
+/// RGB pixels (3 bytes per pixel, row by row, no padding). Valid while the image lives.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_image_rgb(img: *const IpodkitImage, len: *mut usize) -> *const u8 {
     match img.as_ref() {
@@ -691,12 +691,12 @@ pub unsafe extern "C" fn ipodkit_image_rgb(img: *const IpodkitImage, len: *mut u
     }
 }
 
-/// Codifica la imagen en PNG. Liberar `*data` con `ipodkit_bytes_free(*data, *len)`.
+/// Encodes the image as PNG. Free `*data` with `ipodkit_bytes_free(*data, *len)`.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_image_png(img: *const IpodkitImage, data: *mut *mut u8, len: *mut usize) -> c_int {
     guard(|| {
         if data.is_null() || len.is_null() {
-            return Err(Fail::Arg("data o len es NULL".into()));
+            return Err(Fail::Arg("data or len is NULL".into()));
         }
         let png = handle(img, "img")?.cover.to_png()?.into_boxed_slice();
         len.write(png.len());
@@ -705,7 +705,7 @@ pub unsafe extern "C" fn ipodkit_image_png(img: *const IpodkitImage, data: *mut 
     })
 }
 
-/// Libera unos bytes devueltos por ipodkit (admite NULL).
+/// Frees bytes returned by ipodkit (NULL is allowed).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_bytes_free(data: *mut u8, len: usize) {
     if !data.is_null() {
@@ -713,7 +713,7 @@ pub unsafe extern "C" fn ipodkit_bytes_free(data: *mut u8, len: usize) {
     }
 }
 
-/// Libera una imagen (admite NULL).
+/// Frees an image (NULL is allowed).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_image_free(img: *mut IpodkitImage) {
     if !img.is_null() {
@@ -721,33 +721,33 @@ pub unsafe extern "C" fn ipodkit_image_free(img: *mut IpodkitImage) {
     }
 }
 
-// ---------------------------------------------------------------- listas
+// ---------------------------------------------------------------- playlists
 
-/// Datos de una lista de reproducción. `name` y `tracks` valen mientras viva la colección.
+/// A playlist's data. `name` and `tracks` stay valid while the collection lives.
 #[repr(C)]
 pub struct IpodkitPlaylist {
     pub id: u64,
     pub name: *const c_char,
-    /// La lista principal (toda la biblioteca); no se puede modificar.
+    /// The master playlist (the whole library); cannot be modified.
     pub is_master: bool,
-    /// Lista inteligente; no se puede modificar.
+    /// Smart playlist; cannot be modified.
     pub is_smart: bool,
     pub track_count: usize,
-    /// `track_count` dbid de canciones, en orden.
+    /// `track_count` track dbids, in order.
     pub tracks: *const u64,
 }
 
-/// Colección de listas de reproducción (opaca).
+/// Collection of playlists (opaque).
 pub struct IpodkitPlaylists {
     items: Vec<(PlaylistSummary, CString)>,
 }
 
-/// Todas las listas: la principal, las normales y las inteligentes.
+/// All playlists: the master one, regular ones and smart ones.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_list_playlists(ipod: *const Ipod, out: *mut *mut IpodkitPlaylists) -> c_int {
     guard(|| {
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         let items = handle(ipod, "ipod")?.playlists()?.into_iter().map(|p| {
             let n = cstring(&p.name);
@@ -758,24 +758,24 @@ pub unsafe extern "C" fn ipodkit_list_playlists(ipod: *const Ipod, out: *mut *mu
     })
 }
 
-/// Número de listas de la colección (0 si es NULL).
+/// Number of playlists in the collection (0 if NULL).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_playlists_count(list: *const IpodkitPlaylists) -> usize {
     list.as_ref().map_or(0, |l| l.items.len())
 }
 
-/// Copia en `out` los datos de la lista `index`.
+/// Copies the data of playlist `index` into `out`.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_playlists_get(list: *const IpodkitPlaylists, index: usize, out: *mut IpodkitPlaylist) -> c_int {
     guard(|| {
         let l = handle(list, "list")?;
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         let (p, name) = l
             .items
             .get(index)
-            .ok_or_else(|| Fail::Arg(format!("índice {index} fuera de la colección ({} listas)", l.items.len())))?;
+            .ok_or_else(|| Fail::Arg(format!("index {index} out of range ({} playlists)", l.items.len())))?;
         out.write(IpodkitPlaylist {
             id: p.id,
             name: name.as_ptr(),
@@ -788,7 +788,7 @@ pub unsafe extern "C" fn ipodkit_playlists_get(list: *const IpodkitPlaylists, in
     })
 }
 
-/// Libera una colección de listas. Admite NULL.
+/// Frees a playlist collection. NULL is allowed.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_playlists_free(list: *mut IpodkitPlaylists) {
     if !list.is_null() {
@@ -796,7 +796,7 @@ pub unsafe extern "C" fn ipodkit_playlists_free(list: *mut IpodkitPlaylists) {
     }
 }
 
-/// Crea una lista vacía. `out_id` (puede ser NULL) recibe su id.
+/// Creates an empty playlist. `out_id` (may be NULL) receives its id.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_playlist_create(ipod: *const Ipod, name: *const c_char, out_id: *mut u64) -> c_int {
     guard(|| {
@@ -814,7 +814,7 @@ pub unsafe extern "C" fn ipodkit_playlist_rename(ipod: *const Ipod, id: u64, nam
     })
 }
 
-/// Borra la lista (las canciones siguen en el iPod).
+/// Deletes the playlist (its tracks stay on the iPod).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_playlist_delete(ipod: *const Ipod, id: u64) -> c_int {
     guard(|| {
@@ -823,9 +823,9 @@ pub unsafe extern "C" fn ipodkit_playlist_delete(ipod: *const Ipod, id: u64) -> 
     })
 }
 
-// ---------------------------------------------------------------- listas inteligentes
+// ---------------------------------------------------------------- smart playlists
 
-/// Reglas escritas como texto (sintaxis en `ipodkit::smarttext`).
+/// Rules written as text (syntax in `ipodkit::smarttext`).
 unsafe fn smart_rules(
     ipod: &Ipod,
     rules: *const *const c_char,
@@ -835,12 +835,12 @@ unsafe fn smart_rules(
 ) -> R<crate::smart::SmartRules> {
     use crate::smart::{Limit, Match, Rule, SmartRules};
     if count > 0 && rules.is_null() {
-        return Err(Fail::Arg("rules es NULL".into()));
+        return Err(Fail::Arg("rules is NULL".into()));
     }
     let resolve = |q: &str| -> crate::Result<u64> { Ok(ipod.find_playlist(q)?.id) };
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let t = text(*rules.add(i), "regla")?;
+        let t = text(*rules.add(i), "rule")?;
         out.push(Rule::parse(t, &resolve)?);
     }
     Ok(SmartRules {
@@ -850,10 +850,9 @@ unsafe fn smart_rules(
     })
 }
 
-/// Crea una lista inteligente. `rules`: `count` reglas como texto (p. ej. "artista contiene
-/// Uematsu", "estrellas >= 4", "anadida en-los-ultimos 30 dias"); `match_any`: basta con
-/// una; `limit` (NULL = sin límite), p. ej. "25 canciones mas-escuchadas". `out_id` puede
-/// ser NULL.
+/// Creates a smart playlist. `rules`: `count` rules as text (e.g. "artist contains Uematsu",
+/// "stars >= 4", "added in-the-last 30 days"); `match_any`: one matching rule is enough;
+/// `limit` (NULL = no limit), e.g. "25 songs most-played". `out_id` may be NULL.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_smart_create(
     ipod: *const Ipod,
@@ -873,8 +872,8 @@ pub unsafe extern "C" fn ipodkit_smart_create(
     })
 }
 
-/// Cambia las reglas de una lista inteligente (mismos argumentos que `ipodkit_smart_create`).
-/// `out_count` (puede ser NULL) recibe cuántas canciones tiene ahora.
+/// Changes a smart playlist's rules (same arguments as `ipodkit_smart_create`).
+/// `out_count` (may be NULL) receives how many tracks it now has.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_smart_set_rules(
     ipod: *const Ipod,
@@ -893,14 +892,13 @@ pub unsafe extern "C" fn ipodkit_smart_set_rules(
     })
 }
 
-/// Las reglas de una lista inteligente como texto (una por línea). Liberar con
-/// `ipodkit_string_free`.
+/// A smart playlist's rules as text (one per line). Free with `ipodkit_string_free`.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_smart_describe(ipod: *const Ipod, id: u64, out: *mut *mut c_char) -> c_int {
     guard(|| {
         let ipod = handle(ipod, "ipod")?;
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         let names: std::collections::HashMap<u64, String> = ipod.playlists()?.into_iter().map(|p| (p.id, p.name)).collect();
         let s = ipod.smart_rules(id)?.describe(&|i| names.get(&i).cloned().unwrap_or_else(|| format!("{i:#x}")));
@@ -909,8 +907,8 @@ pub unsafe extern "C" fn ipodkit_smart_describe(ipod: *const Ipod, id: u64, out:
     })
 }
 
-/// Vuelve a calcular las canciones de todas las listas inteligentes (después de añadir o
-/// quitar canciones, o de escucharlas). `out_lists` (puede ser NULL) recibe cuántas había.
+/// Recomputes the tracks of every smart playlist (after adding or removing tracks, or
+/// playing them). `out_lists` (may be NULL) receives how many smart playlists there were.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_smart_refresh(ipod: *const Ipod, out_lists: *mut usize) -> c_int {
     guard(|| {
@@ -923,14 +921,14 @@ unsafe fn ids<'a>(dbids: *const u64, count: usize) -> R<&'a [u64]> {
     if count == 0 {
         Ok(&[])
     } else if dbids.is_null() {
-        Err(Fail::Arg("dbids es NULL".into()))
+        Err(Fail::Arg("dbids is NULL".into()))
     } else {
         Ok(std::slice::from_raw_parts(dbids, count))
     }
 }
 
-/// Añade canciones al final de la lista (las que ya estaban se saltan). `out_added` (puede
-/// ser NULL) recibe cuántas se han añadido.
+/// Appends tracks to the playlist (tracks already in it are skipped). `out_added` (may be
+/// NULL) receives how many were added.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_playlist_add_tracks(
     ipod: *const Ipod,
@@ -946,7 +944,7 @@ pub unsafe extern "C" fn ipodkit_playlist_add_tracks(
     })
 }
 
-/// Quita canciones de la lista. `out_removed` (puede ser NULL) recibe cuántas se han quitado.
+/// Removes tracks from the playlist. `out_removed` (may be NULL) receives how many were removed.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_playlist_remove_tracks(
     ipod: *const Ipod,
@@ -962,7 +960,7 @@ pub unsafe extern "C" fn ipodkit_playlist_remove_tracks(
     })
 }
 
-// ---------------------------------------------------------------- revisar y reparar
+// ---------------------------------------------------------------- check and repair
 
 pub const IPODKIT_PROBLEM_BAD_SIGNATURE: c_int = 1;
 pub const IPODKIT_PROBLEM_ORPHAN_AUDIO: c_int = 2;
@@ -980,23 +978,23 @@ pub const IPODKIT_ORPHANS_KEEP: c_int = 0;
 pub const IPODKIT_ORPHANS_DELETE: c_int = 1;
 pub const IPODKIT_ORPHANS_ADOPT: c_int = 2;
 
-/// Un problema de `ipodkit_check`. Los textos valen mientras viva la lista.
+/// A problem found by `ipodkit_check`. Strings stay valid while the list lives.
 #[repr(C)]
 pub struct IpodkitProblem {
     /// IPODKIT_PROBLEM_*.
     pub kind: c_int,
     pub description: *const c_char,
-    /// Lo arregla `ipodkit_repair` sin opciones extra.
+    /// `ipodkit_repair` fixes it without extra options.
     pub fixable: bool,
-    /// Lo arregla `ipodkit_repair` con la opción de huérfanos o de quitar canciones sin audio.
+    /// `ipodkit_repair` fixes it with the orphans option or by removing tracks without audio.
     pub fixable_with_option: bool,
-    /// Canción afectada (0 si no aplica).
+    /// Affected track (0 if not applicable).
     pub dbid: u64,
-    /// Archivo afectado (NULL si no aplica).
+    /// Affected file (NULL if not applicable).
     pub path: *const c_char,
 }
 
-/// Lista de problemas (opaca).
+/// List of problems (opaque).
 pub struct IpodkitProblems {
     items: Vec<(crate::check::Problem, CString, Option<CString>)>,
 }
@@ -1017,12 +1015,12 @@ fn problems(v: Vec<crate::check::Problem>) -> *mut IpodkitProblems {
     Box::into_raw(Box::new(IpodkitProblems { items }))
 }
 
-/// Revisa la biblioteca (solo lee). `*out` recibe la lista de problemas (vacía si no hay).
+/// Checks the library (read-only). `*out` receives the list of problems (empty if none).
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_check(ipod: *const Ipod, out: *mut *mut IpodkitProblems) -> c_int {
     guard(|| {
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         out.write(problems(handle(ipod, "ipod")?.check()?));
         Ok(())
@@ -1040,12 +1038,12 @@ pub unsafe extern "C" fn ipodkit_problems_get(list: *const IpodkitProblems, inde
     guard(|| {
         let l = handle(list, "list")?;
         if out.is_null() {
-            return Err(Fail::Arg("out es NULL".into()));
+            return Err(Fail::Arg("out is NULL".into()));
         }
         let (p, d, path) = l
             .items
             .get(index)
-            .ok_or_else(|| Fail::Arg(format!("índice {index} fuera de la lista ({} problemas)", l.items.len())))?;
+            .ok_or_else(|| Fail::Arg(format!("index {index} out of range ({} problems)", l.items.len())))?;
         let kind = match p {
             P::BadSignature { .. } => IPODKIT_PROBLEM_BAD_SIGNATURE,
             P::OrphanAudio { .. } => IPODKIT_PROBLEM_ORPHAN_AUDIO,
@@ -1083,10 +1081,10 @@ pub unsafe extern "C" fn ipodkit_problems_free(list: *mut IpodkitProblems) {
     }
 }
 
-/// Repara lo que se pueda (en un lote: si algo falla, el iPod queda como estaba).
-/// `orphans`: IPODKIT_ORPHANS_KEEP / _DELETE / _ADOPT. `remove_missing`: quitar canciones sin
-/// audio. `fixed` (puede ser NULL) recibe cuántos problemas se han arreglado y `remaining`
-/// (puede ser NULL) los que quedan.
+/// Repairs whatever it can (in a batch: if something fails, the iPod is left as it was).
+/// `orphans`: IPODKIT_ORPHANS_KEEP / _DELETE / _ADOPT. `remove_missing`: remove tracks without
+/// audio. `fixed` (may be NULL) receives how many problems were fixed and `remaining` (may be
+/// NULL) the ones left.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_repair(
     ipod: *const Ipod,
@@ -1101,7 +1099,7 @@ pub unsafe extern "C" fn ipodkit_repair(
             IPODKIT_ORPHANS_KEEP => OrphanAction::Keep,
             IPODKIT_ORPHANS_DELETE => OrphanAction::Delete,
             IPODKIT_ORPHANS_ADOPT => OrphanAction::Adopt,
-            v => return Err(Fail::Arg(format!("orphans = {v}: usa IPODKIT_ORPHANS_*"))),
+            v => return Err(Fail::Arg(format!("orphans = {v}: use IPODKIT_ORPHANS_*"))),
         };
         let r = handle(ipod, "ipod")?.repair(&RepairOptions { orphans, remove_missing }, &LIBGPOD_RND)?;
         put(fixed, r.fixed.len());
@@ -1112,10 +1110,10 @@ pub unsafe extern "C" fn ipodkit_repair(
     })
 }
 
-// ---------------------------------------------------------------- unidad
+// ---------------------------------------------------------------- drive
 
-/// Expulsa la unidad de `root` (p. ej. "F:\\") y espera hasta `timeout_ms` a que desaparezca.
-/// Falla si algún programa tiene archivos abiertos en ella. Solo en Windows.
+/// Ejects the drive of `root` (e.g. "F:\\") and waits up to `timeout_ms` for it to disappear.
+/// Fails if any program has files open on it. Windows only.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_eject(root: *const c_char, timeout_ms: u32) -> c_int {
     guard(|| {
@@ -1124,8 +1122,8 @@ pub unsafe extern "C" fn ipodkit_eject(root: *const c_char, timeout_ms: u32) -> 
     })
 }
 
-/// Vuelve a montar una unidad expulsada sin desconectarla y espera hasta `timeout_ms` a que
-/// aparezca `iPod_Control`. Solo en Windows.
+/// Remounts an ejected drive without unplugging it and waits up to `timeout_ms` for
+/// `iPod_Control` to appear. Windows only.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_mount(root: *const c_char, timeout_ms: u32) -> c_int {
     guard(|| {

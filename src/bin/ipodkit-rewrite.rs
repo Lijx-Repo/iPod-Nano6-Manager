@@ -1,13 +1,13 @@
-//! Copia la base de datos de un iPod a una carpeta nueva y la reescribe allí con ipodkit
-//! (iTunesCDB comprimida y firmada + Locations.itdb.cbk). No modifica el origen.
-//! Uso: ipodkit-rewrite <raíz del iPod> <carpeta destino nueva>
+//! Copies an iPod's database to a new folder and rewrites it there with ipodkit
+//! (compressed and signed iTunesCDB + Locations.itdb.cbk). Does not modify the source.
+//! Usage: ipodkit-rewrite <iPod root> <new destination folder>
 
 use ipodkit::{hashab, Ipod};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() != 2 {
-        eprintln!("uso: ipodkit-rewrite <raíz del iPod> <carpeta destino nueva>");
+        eprintln!("usage: ipodkit-rewrite <iPod root> <new destination folder>");
         std::process::exit(2);
     }
     let run = || -> ipodkit::Result<()> {
@@ -15,10 +15,10 @@ fn main() {
         let copy = src.rewrite_copy(std::path::Path::new(&args[1]), &hashab::LIBGPOD_RND)?;
         let v = copy.verify_hashab()?;
         let db = copy.database()?;
-        println!("Copia reescrita en {}", copy.root.display());
-        println!("Canciones: {}", db.tracks.len());
-        println!("Firma .cbk:          {}", if v.cbk_ok { "válida" } else { "NO válida" });
-        println!("Firma iTunesCDB:     {}", if v.itunesdb_ok { "válida" } else { "NO válida" });
+        println!("Rewritten copy in {}", copy.root.display());
+        println!("Tracks: {}", db.tracks.len());
+        println!(".cbk signature:      {}", if v.cbk_ok { "valid" } else { "NOT valid" });
+        println!("iTunesCDB signature: {}", if v.itunesdb_ok { "valid" } else { "NOT valid" });
         Ok(())
     };
     if let Err(e) = run() {

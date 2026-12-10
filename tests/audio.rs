@@ -1,11 +1,11 @@
-//! Lectura de un MP3 real (testdata/audio/sleep_away.mp3, no incluido en git).
-//! Valores de referencia: los que guardó iTunes para esa canción en el iPod.
+//! Reading a real MP3 (testdata/audio/sleep_away.mp3, not in git).
+//! Reference values: the ones iTunes stored for that track on the iPod.
 
 use ipodkit::audio::{AudioKind, TrackInfo};
 use std::path::Path;
 
 #[test]
-fn lee_mp3_como_itunes() {
+fn reads_mp3_like_itunes() {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/audio/sleep_away.mp3");
     if !p.exists() {
         return;
@@ -19,6 +19,6 @@ fn lee_mp3_como_itunes() {
     assert_eq!(t.track_number, 3);
     assert_eq!(t.bitrate_kbps, 192);
     assert_eq!(t.sample_rate, 44100);
-    // iTunes: 200568 ms. Se admite una pequeña diferencia de cálculo.
-    assert!((t.duration_ms as i64 - 200_568).abs() < 100, "duración {}", t.duration_ms);
+    // iTunes: 200568 ms. A small calculation difference is allowed.
+    assert!((t.duration_ms as i64 - 200_568).abs() < 100, "duration {}", t.duration_ms);
 }

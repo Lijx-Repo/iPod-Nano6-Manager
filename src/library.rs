@@ -1,7 +1,7 @@
-//! Bases SQLite de `iTunes Library.itlp` (Library.itdb, Locations.itdb, …).
+//! SQLite databases in `iTunes Library.itlp` (Library.itdb, Locations.itdb, …).
 //!
-//! Se abren en modo sólo lectura. Por ahora se expone una vista genérica
-//! (tablas, columnas y número de filas) para poder contrastarla con iTunesCDB.
+//! They are opened read-only. For now a generic view is exposed
+//! (tables, columns and row counts) so it can be cross-checked against iTunesCDB.
 
 use crate::Result;
 use rusqlite::{Connection, OpenFlags};

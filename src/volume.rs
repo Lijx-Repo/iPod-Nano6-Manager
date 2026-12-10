@@ -1,18 +1,18 @@
-//! Expulsar y volver a montar el iPod sin desenchufarlo (de momento sólo en Windows).
+//! Eject and remount the iPod without unplugging it (Windows only for now).
 //!
-//! - [`eject`]: bloquea el volumen (falla si hay archivos abiertos, así nunca se expulsa a
-//!   medio escribir), lo desmonta y expulsa el medio, como «Expulsar» del Explorador.
-//!   El iPod sale del modo disco y se puede desconectar.
-//! - [`mount`]: pide a la unidad que vuelva a cargar el medio (lo contrario de expulsar)
-//!   y espera a que aparezca `iPod_Control`. No necesita permisos de administrador.
+//! - [`eject`]: locks the volume (fails if files are open, so it never ejects
+//!   mid-write), dismounts it and ejects the media, like Explorer's "Eject".
+//!   The iPod leaves disk mode and can be disconnected.
+//! - [`mount`]: asks the drive to reload the media (the opposite of ejecting)
+//!   and waits for `iPod_Control` to appear. Does not need administrator rights.
 //!
-//! Ambas reciben la raíz de la unidad (`F:\`, `F:` o `F`).
+//! Both take the drive root (`F:\`, `F:` or `F`).
 
 use crate::{Error, Result};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Letra de unidad a partir de `F`, `F:`, `F:\` o `F:/`.
+/// Drive letter from `F`, `F:`, `F:\` or `F:/`.
 pub fn drive_letter(root: &Path) -> Result<char> {
     let s = root.to_string_lossy();
     let s = s.trim_end_matches(['\\', '/']);
@@ -20,7 +20,7 @@ pub fn drive_letter(root: &Path) -> Result<char> {
     let mut c = s.chars();
     match (c.next(), c.next()) {
         (Some(l), None) if l.is_ascii_alphabetic() => Ok(l.to_ascii_uppercase()),
-        _ => Err(Error::Format(format!("'{}' no es la raíz de una unidad (p. ej. F:\\)", root.display()))),
+        _ => Err(Error::Format(format!("'{}' is not a drive root (e.g. F:\\)", root.display()))),
     }
 }
 
@@ -28,33 +28,33 @@ fn root_of(letter: char) -> std::path::PathBuf {
     std::path::PathBuf::from(format!("{letter}:\\"))
 }
 
-/// Expulsa la unidad y espera (hasta `timeout`) a que deje de estar accesible.
+/// Ejects the drive and waits (up to `timeout`) until it is no longer accessible.
 pub fn eject(root: &Path, timeout: Duration) -> Result<()> {
     let letter = drive_letter(root)?;
     sys::eject(letter)?;
     let start = Instant::now();
     while root_of(letter).join("iPod_Control").exists() {
         if start.elapsed() > timeout {
-            return Err(Error::Device(format!("{letter}: sigue montada tras expulsarla")));
+            return Err(Error::Device(format!("{letter}: still mounted after ejecting it")));
         }
         std::thread::sleep(Duration::from_millis(200));
     }
     Ok(())
 }
 
-/// Vuelve a cargar el medio de una unidad expulsada y espera (hasta `timeout`) a que
-/// aparezca `iPod_Control`.
+/// Reloads the media of an ejected drive and waits (up to `timeout`) for
+/// `iPod_Control` to appear.
 pub fn mount(root: &Path, timeout: Duration) -> Result<()> {
     let letter = drive_letter(root)?;
     let probe = root_of(letter).join("iPod_Control");
     if probe.exists() {
-        return Ok(()); // ya montada
+        return Ok(()); // already mounted
     }
     sys::load(letter)?;
     let start = Instant::now();
     while !probe.exists() {
         if start.elapsed() > timeout {
-            return Err(Error::Device(format!("{letter}: no ha vuelto a montarse (¿está conectado el iPod?)")));
+            return Err(Error::Device(format!("{letter}: did not mount again (is the iPod connected?)")));
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -134,10 +134,10 @@ mod sys {
 
     pub fn eject(letter: char) -> Result<()> {
         let v = open(letter, GENERIC_READ | GENERIC_WRITE)?;
-        // Reintenta el bloqueo un momento por si el sistema aún está cerrando archivos.
+        // Retry the lock for a moment in case the system is still closing files.
         let mut tries = 0;
         loop {
-            match ioctl(&v, FSCTL_LOCK_VOLUME, &[], "no se puede bloquear el volumen (¿hay archivos abiertos?)") {
+            match ioctl(&v, FSCTL_LOCK_VOLUME, &[], "cannot lock the volume (are files open?)") {
                 Ok(()) => break,
                 Err(e) if tries >= 10 => return Err(e),
                 Err(_) => {
@@ -146,15 +146,15 @@ mod sys {
                 }
             }
         }
-        ioctl(&v, FSCTL_DISMOUNT_VOLUME, &[], "no se puede desmontar el volumen")?;
-        ioctl(&v, IOCTL_STORAGE_MEDIA_REMOVAL, &[0], "no se puede permitir la extracción")?;
-        ioctl(&v, IOCTL_STORAGE_EJECT_MEDIA, &[], "no se puede expulsar")
+        ioctl(&v, FSCTL_DISMOUNT_VOLUME, &[], "cannot dismount the volume")?;
+        ioctl(&v, IOCTL_STORAGE_MEDIA_REMOVAL, &[0], "cannot allow media removal")?;
+        ioctl(&v, IOCTL_STORAGE_EJECT_MEDIA, &[], "cannot eject")
     }
 
     pub fn load(letter: char) -> Result<()> {
-        // Sin derechos de acceso: basta para esta orden y no requiere administrador.
+        // No access rights: enough for this command and does not require administrator.
         let v = open(letter, 0)?;
-        ioctl(&v, IOCTL_STORAGE_LOAD_MEDIA2, &[], "no se puede volver a cargar el medio")
+        ioctl(&v, IOCTL_STORAGE_LOAD_MEDIA2, &[], "cannot reload the media")
     }
 }
 
@@ -162,10 +162,10 @@ mod sys {
 mod sys {
     use crate::{Error, Result};
     pub fn eject(_: char) -> Result<()> {
-        Err(Error::Device("expulsar sólo está implementado en Windows".into()))
+        Err(Error::Device("eject is only implemented on Windows".into()))
     }
     pub fn load(_: char) -> Result<()> {
-        Err(Error::Device("montar sólo está implementado en Windows".into()))
+        Err(Error::Device("mount is only implemented on Windows".into()))
     }
 }
 
@@ -174,7 +174,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn letras_de_unidad() {
+    fn drive_letters() {
         for s in ["F", "f", "F:", "F:\\", "f:/"] {
             assert_eq!(drive_letter(Path::new(s)).unwrap(), 'F', "{s}");
         }

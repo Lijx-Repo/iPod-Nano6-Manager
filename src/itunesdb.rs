@@ -1,15 +1,15 @@
-//! Lector de `iTunesDB` / `iTunesCDB`.
+//! `iTunesDB` / `iTunesCDB` reader.
 //!
-//! Estructura (todo little-endian), cada bloque empieza por una etiqueta de 4 letras:
+//! Structure (all little-endian); every chunk starts with a 4-letter tag:
 //! ```text
-//! mhbd                       cabecera de la base de datos
-//! └─ mhsd (tipo N)           conjunto de datos
-//!    ├─ mhlt → mhit*         canciones  (cada mhit lleva mhod* con textos)
-//!    ├─ mhlp → mhyp*         listas     (cada mhyp lleva mhod* y mhip*)
-//!    ├─ mhla → mhia*         álbumes
-//!    └─ mhli → mhii*         artistas
+//! mhbd                       database header
+//! └─ mhsd (type N)           dataset
+//!    ├─ mhlt → mhit*         tracks     (each mhit carries mhod* with strings)
+//!    ├─ mhlp → mhyp*         playlists  (each mhyp carries mhod* and mhip*)
+//!    ├─ mhla → mhia*         albums
+//!    └─ mhli → mhii*         artists
 //! ```
-//! En `iTunesCDB` todo lo que va tras la cabecera mhbd está comprimido con zlib.
+//! In `iTunesCDB` everything after the mhbd header is zlib-compressed.
 
 use crate::bytes::{tag_str, Reader};
 use crate::{fmt_err, Result};
@@ -18,26 +18,26 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
-/// Segundos entre 1904-01-01 (época de Mac) y 1970-01-01.
+/// Seconds between 1904-01-01 (Mac epoch) and 1970-01-01.
 pub const MAC_EPOCH_OFFSET: i64 = 2_082_844_800;
 
-/// Offset y tamaño del hashAB dentro de la cabecera mhbd.
+/// Offset and size of the hashAB inside the mhbd header.
 pub const MHBD_HASHAB_OFFSET: usize = 0xAB;
 pub const HASHAB_LEN: usize = 57;
 
 #[derive(Debug, Clone)]
 pub struct Database {
     pub header: DbHeader,
-    /// true si venía de un iTunesCDB (cuerpo comprimido).
+    /// true if it came from an iTunesCDB (compressed body).
     pub compressed: bool,
     pub tracks: Vec<Track>,
     pub playlists: Vec<Playlist>,
-    /// Listas especiales de podcasts (mhsd tipo 3).
+    /// Special podcast playlists (mhsd type 3).
     pub podcast_playlists: Vec<Playlist>,
     pub smart_playlists: Vec<Playlist>,
     pub albums: Vec<Album>,
     pub artists: Vec<Artist>,
-    /// Tipos de mhsd presentes y su tamaño, incluidos los que no se interpretan.
+    /// mhsd types present and their sizes, including the uninterpreted ones.
     pub datasets: Vec<(u32, usize)>,
 }
 
@@ -51,9 +51,9 @@ pub struct DbHeader {
     pub platform: u16,
     pub language: String,
     pub persistent_id: u64,
-    /// Bytes de la firma hashAB (si la cabecera es lo bastante larga).
+    /// hashAB signature bytes (if the header is long enough).
     pub hash_ab: Option<Vec<u8>>,
-    /// Cabecera mhbd completa, sin interpretar.
+    /// Full mhbd header, uninterpreted.
     pub raw: Vec<u8>,
 }
 
@@ -77,14 +77,14 @@ pub struct Track {
     pub time_modified: u32,
     pub last_played: u32,
     pub media_type: u32,
-    /// Id de la imagen de portada en ArtworkDB (0 = sin portada).
+    /// Cover image id in ArtworkDB (0 = no cover).
     pub artwork_id: u32,
-    /// Textos por tipo de mhod (1 título, 2 ruta, 3 álbum, 4 artista, 5 género…).
+    /// Strings by mhod type (1 title, 2 path, 3 album, 4 artist, 5 genre…).
     pub strings: BTreeMap<u32, String>,
 }
 
 impl Track {
-    /// Música, audiolibro o podcast (`None` si es otro tipo, p. ej. vídeo).
+    /// Music, audiobook or podcast (`None` for any other kind, e.g. video).
     pub fn media_kind(&self) -> Option<crate::audio::MediaKind> {
         crate::audio::MediaKind::from_code(self.media_type)
     }
@@ -100,7 +100,7 @@ impl Track {
     pub fn genre(&self) -> Option<&str> {
         self.strings.get(&mhod::GENRE).map(String::as_str)
     }
-    /// Ruta en formato iPod, p. ej. `:iPod_Control:Music:F00:ABCD.mp3`.
+    /// Path in iPod format, e.g. `:iPod_Control:Music:F00:ABCD.mp3`.
     pub fn ipod_path(&self) -> Option<&str> {
         self.strings.get(&mhod::LOCATION).map(String::as_str)
     }
@@ -112,7 +112,7 @@ pub struct Playlist {
     pub is_master: bool,
     pub name: Option<String>,
     pub track_ids: Vec<u32>,
-    /// true si es una lista inteligente (lleva mhod 50/51).
+    /// true if it is a smart playlist (carries mhod 50/51).
     pub is_smart: bool,
 }
 
@@ -128,7 +128,7 @@ pub struct Artist {
     pub strings: BTreeMap<u32, String>,
 }
 
-/// Tipos de mhod conocidos.
+/// Known mhod types.
 pub mod mhod {
     pub const TITLE: u32 = 1;
     pub const LOCATION: u32 = 2;
@@ -154,7 +154,7 @@ impl Database {
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         let r = Reader::new(data);
         if &r.tag(0)? != b"mhbd" {
-            return fmt_err("no empieza por 'mhbd'");
+            return fmt_err("does not start with 'mhbd'");
         }
         let header_len = r.u32(4)? as usize;
         let total_len = r.u32(8)?;
@@ -182,7 +182,7 @@ impl Database {
             raw: hdr.to_vec(),
         };
 
-        // Cuerpo: comprimido con zlib (iTunesCDB) o en claro (iTunesDB).
+        // Body: zlib-compressed (iTunesCDB) or plain (iTunesDB).
         let rest = &data[header_len..];
         let (body, compressed) = if rest.len() >= 2 && rest[0] == 0x78 && &rest[..4] != b"mhsd" {
             let mut out = Vec::new();
@@ -211,13 +211,13 @@ impl Database {
                 break;
             }
             if &b.tag(off)? != b"mhsd" {
-                return fmt_err(format!("se esperaba mhsd en {off:#x}, hay '{}'", tag_str(&b.tag(off)?)));
+                return fmt_err(format!("expected mhsd at {off:#x}, found '{}'", tag_str(&b.tag(off)?)));
             }
             let sd_hlen = b.u32(off + 4)? as usize;
             let sd_total = b.u32(off + 8)? as usize;
             let sd_type = b.u32(off + 12)?;
             if sd_total < sd_hlen {
-                return fmt_err(format!("mhsd en {off:#x} con tamaño {sd_total} menor que su cabecera"));
+                return fmt_err(format!("mhsd at {off:#x} has size {sd_total}, smaller than its header"));
             }
             let content = b.slice(off + sd_hlen, sd_total - sd_hlen)?;
             db.datasets.push((sd_type, sd_total));
@@ -280,7 +280,7 @@ impl Database {
                     });
                 }
             }
-            _ => {} // tipos aún no interpretados: quedan registrados en `datasets`
+            _ => {} // types not interpreted yet: recorded in `datasets`
         }
         Ok(())
     }
@@ -289,7 +289,7 @@ impl Database {
 fn parse_mhit(it: &[u8]) -> Result<Track> {
     let r = Reader::new(it);
     if &r.tag(0)? != b"mhit" {
-        return fmt_err(format!("se esperaba mhit, hay '{}'", tag_str(&r.tag(0)?)));
+        return fmt_err(format!("expected mhit, found '{}'", tag_str(&r.tag(0)?)));
     }
     let h = r.u32(4)? as usize;
     let n_mhods = r.u32(0x0C)? as usize;
@@ -321,7 +321,7 @@ fn parse_mhit(it: &[u8]) -> Result<Track> {
 fn parse_mhyp(it: &[u8]) -> Result<Playlist> {
     let r = Reader::new(it);
     if &r.tag(0)? != b"mhyp" {
-        return fmt_err(format!("se esperaba mhyp, hay '{}'", tag_str(&r.tag(0)?)));
+        return fmt_err(format!("expected mhyp, found '{}'", tag_str(&r.tag(0)?)));
     }
     let h = r.u32(4)? as usize;
     let total = r.u32(8)? as usize;
@@ -335,7 +335,7 @@ fn parse_mhyp(it: &[u8]) -> Result<Playlist> {
         let tag = r.tag(off)?;
         let clen = r.u32(off + 8)? as usize;
         if clen == 0 {
-            return fmt_err(format!("bloque '{}' de tamaño 0", tag_str(&tag)));
+            return fmt_err(format!("chunk '{}' of size 0", tag_str(&tag)));
         }
         let chunk = r.slice(off, clen)?;
         match &tag {
@@ -359,14 +359,14 @@ fn parse_mhyp(it: &[u8]) -> Result<Playlist> {
     Ok(pl)
 }
 
-/// Lee `count` mhods que empiezan en `start` y devuelve los de texto.
+/// Reads `count` mhods starting at `start` and returns the string ones.
 fn parse_mhods(it: &[u8], start: usize, count: usize) -> Result<BTreeMap<u32, String>> {
     let r = Reader::new(it);
     let mut out = BTreeMap::new();
     let mut off = start;
     for _ in 0..count {
         if &r.tag(off)? != b"mhod" {
-            return fmt_err(format!("se esperaba mhod en {off:#x}, hay '{}'", tag_str(&r.tag(off)?)));
+            return fmt_err(format!("expected mhod at {off:#x}, found '{}'", tag_str(&r.tag(off)?)));
         }
         let total = r.u32(off + 8)? as usize;
         let t = r.u32(off + 12)?;
@@ -378,17 +378,17 @@ fn parse_mhods(it: &[u8], start: usize, count: usize) -> Result<BTreeMap<u32, St
     Ok(out)
 }
 
-/// Devuelve el texto de un mhod, o None si ese tipo no es de texto.
+/// Returns the string of an mhod, or None if that type is not a string.
 fn mhod_string(m: &[u8]) -> Result<Option<String>> {
     let r = Reader::new(m);
     let h = r.u32(4)? as usize;
     let total = r.u32(8)? as usize;
     let t = r.u32(12)?;
     match t {
-        // URLs de podcast: UTF-8 sin subcabecera.
+        // Podcast URLs: UTF-8 without a sub-header.
         15 | 16 => Ok(Some(String::from_utf8_lossy(r.slice(h, total - h)?).into_owned())),
         1..=14 | 17..=49 | 200..=299 | 300..=399 => {
-            // Subcabecera: codificación (1 = UTF-16LE, 2 = UTF-8), longitud, 2 campos, texto.
+            // Sub-header: encoding (1 = UTF-16LE, 2 = UTF-8), length, 2 fields, text.
             let enc = r.u32(h)?;
             let len = r.u32(h + 4)? as usize;
             let bytes = r.slice(h + 16, len)?;
@@ -403,12 +403,12 @@ fn mhod_string(m: &[u8]) -> Result<Option<String>> {
     }
 }
 
-/// Convierte una fecha de iTunesCDB (hora local, segundos desde 1904) a segundos Unix en UTC.
+/// Converts an iTunesCDB date (local time, seconds since 1904) to Unix seconds in UTC.
 pub fn mac_to_unix(t: u32) -> Option<i64> {
     (t != 0).then(|| crate::localtime::local_to_utc(t as i64 - MAC_EPOCH_OFFSET))
 }
 
-/// Segundos Unix en UTC → fecha de iTunesCDB (hora local, segundos desde 1904).
+/// Unix seconds in UTC → iTunesCDB date (local time, seconds since 1904).
 pub fn unix_to_mac(t: i64) -> u32 {
     (crate::localtime::utc_to_local(t) + MAC_EPOCH_OFFSET) as u32
 }

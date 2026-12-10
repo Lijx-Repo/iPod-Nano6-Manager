@@ -1,5 +1,5 @@
-//! Ida y vuelta con la base real de iTunes (testdata/nano6g, no incluida en git).
-//! Se lee, se vuelve a escribir sin cambios y se compara con el original.
+//! Round trip with the real iTunes database (testdata/nano6g, not included in git).
+//! It is read, written back unchanged and compared with the original.
 
 use flate2::read::ZlibDecoder;
 use ipodkit::writer::{DbFile, HashAbKey};
@@ -20,16 +20,16 @@ fn original_body(file: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn cuerpo_itunescdb_identico() {
+fn itunescdb_body_is_identical() {
     let Some(ipod) = fixture() else { return };
     let file = std::fs::read(ipod.itunesdb_path().unwrap()).unwrap();
     let db = DbFile::parse(&file).unwrap();
     assert!(db.compressed);
-    assert_eq!(db.body_bytes(), original_body(&file), "el cuerpo reescrito difiere del de iTunes");
+    assert_eq!(db.body_bytes(), original_body(&file), "the rewritten body differs from the iTunes one");
 }
 
 #[test]
-fn itunescdb_reescrito_valido() {
+fn rewritten_itunescdb_is_valid() {
     let Some(ipod) = fixture() else { return };
     let uuid = ipod.hashab_uuid().unwrap();
     let file = std::fs::read(ipod.itunesdb_path().unwrap()).unwrap();
@@ -37,23 +37,23 @@ fn itunescdb_reescrito_valido() {
 
     let out = db.to_file(Some(HashAbKey { uuid: &uuid, rnd: &hashab::LIBGPOD_RND })).unwrap();
 
-    // La cabecera sólo cambia en el tamaño total (0x08) y en la firma (0xAB..0xE4).
+    // The header only changes in the total size (0x08) and the signature (0xAB..0xE4).
     let hlen = db.header.len();
     for i in 0..hlen {
         if (0x08..0x0C).contains(&i) || (0xAB..0xAB + 57).contains(&i) {
             continue;
         }
-        assert_eq!(out[i], file[i], "byte de cabecera {i:#x} distinto");
+        assert_eq!(out[i], file[i], "header byte {i:#x} differs");
     }
     assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()) as usize, out.len());
 
-    // Se vuelve a leer igual, y la firma es válida.
+    // It reads back the same, and the signature is valid.
     let again = DbFile::parse(&out).unwrap();
-    assert!(again.datasets == db.datasets, "el contenido releído no coincide");
+    assert!(again.datasets == db.datasets, "the re-read content does not match");
     let sig: [u8; 57] = out[0xAB..0xAB + 57].try_into().unwrap();
     assert!(hashab::verify(&sig, &hashab::itunesdb_sha1(&out).unwrap(), &uuid));
 
-    // Y el lector de alto nivel ve lo mismo.
+    // And the high-level reader sees the same.
     let a = ipodkit::itunesdb::Database::from_bytes(&file).unwrap();
     let b = ipodkit::itunesdb::Database::from_bytes(&out).unwrap();
     assert_eq!(a.tracks.len(), b.tracks.len());
@@ -61,9 +61,9 @@ fn itunescdb_reescrito_valido() {
 }
 
 #[test]
-fn itunescdb_con_rnd_de_itunes_da_la_misma_firma() {
-    // Con los mismos bytes aleatorios que usó iTunes y el mismo contenido comprimido,
-    // la firma calculada debe ser idéntica a la original.
+fn itunescdb_with_itunes_rnd_gives_same_signature() {
+    // With the same random bytes iTunes used and the same compressed content,
+    // the computed signature must be identical to the original.
     let Some(ipod) = fixture() else { return };
     let uuid = ipod.hashab_uuid().unwrap();
     let file = std::fs::read(ipod.itunesdb_path().unwrap()).unwrap();
@@ -74,7 +74,7 @@ fn itunescdb_con_rnd_de_itunes_da_la_misma_firma() {
 }
 
 #[test]
-fn rewrite_copy_produce_copia_valida_y_no_pisa() {
+fn rewrite_copy_makes_valid_copy_and_does_not_overwrite() {
     let Some(ipod) = fixture() else { return };
     let dst = std::env::temp_dir().join(format!("ipodkit-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dst);
@@ -84,13 +84,13 @@ fn rewrite_copy_produce_copia_valida_y_no_pisa() {
     assert!(v.cbk_ok && v.itunesdb_ok);
     assert_eq!(copy.database().unwrap().tracks.len(), ipod.database().unwrap().tracks.len());
 
-    // Una segunda vez sobre la misma carpeta (ya no vacía) se rechaza.
+    // A second time on the same (no longer empty) folder is rejected.
     assert!(ipod.rewrite_copy(&dst, &hashab::LIBGPOD_RND).is_err());
     std::fs::remove_dir_all(&dst).unwrap();
 }
 
 #[test]
-fn cbk_regenerado_identico() {
+fn regenerated_cbk_is_identical() {
     let Some(ipod) = fixture() else { return };
     let uuid = ipod.hashab_uuid().unwrap();
     let dir = ipod.itlp_dir();
@@ -101,6 +101,6 @@ fn cbk_regenerado_identico() {
     let rnd = hashab::recover_rnd(&sig);
     assert!(
         rnd.iter().any(|r| cbk::build_hashab(&loc, &uuid, r) == orig),
-        "el .cbk regenerado con el aleatorio de iTunes no es idéntico al original"
+        "the .cbk regenerated with the iTunes random bytes is not identical to the original"
     );
 }

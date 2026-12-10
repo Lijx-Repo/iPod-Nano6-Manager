@@ -1,27 +1,27 @@
-//! Cambia los datos de una canción del iPod (o de una copia de su base de datos).
+//! Changes the data of a track on an iPod (or on a copy of its database).
 //!
-//! Uso: ipodkit-edit [--dispositivo] <raíz del iPod> <canción> [cambios]
-//!   <canción>: su id o parte del título (si coincide con varias, no se hace nada).
-//!   Sin cambios: muestra sus datos actuales.
-//!   Cambios (un texto vacío "" borra el campo):
-//!     --titulo <t>  --artista <t>  --album <t>  --artista-album <t>  --genero <t>
-//!     --compositor <t>  --comentario <t>  --anio <n>  --pista <n>  --pistas <n>
-//!     --disco <n>  --discos <n>  --portada <imagen>  --sin-portada
-//!     --estrellas <0-5>  --reproducciones <n>  --saltos <n>
-//!     --tipo musica|audiolibro|podcast
-//! Todo se escribe de una vez (en un lote).
-//! Por seguridad, si la raíz es una unidad (p. ej. `F:\`) hay que indicar `--dispositivo`.
+//! Usage: ipodkit-edit [--device] <iPod root> <track> [changes]
+//!   <track>: its id or part of the title (if it matches several, nothing is done).
+//!   No changes: shows its current data.
+//!   Changes (an empty text "" clears the field):
+//!     --title <t>  --artist <t>  --album <t>  --album-artist <t>  --genre <t>
+//!     --composer <t>  --comment <t>  --year <n>  --track <n>  --tracks <n>
+//!     --disc <n>  --discs <n>  --cover <image>  --no-cover
+//!     --stars <0-5>  --plays <n>  --skips <n>
+//!     --kind music|audiobook|podcast
+//! Everything is written at once (in a batch).
+//! As a safety measure, if the root is a drive (e.g. `F:\`) you must pass `--device`.
 
 use ipodkit::audio::MediaKind;
 use ipodkit::edit::{TrackEdit, TrackTags};
 use ipodkit::{hashab, Ipod};
 use std::path::Path;
 
-const USO: &str = "uso: ipodkit-edit [--dispositivo] <raíz del iPod> <canción> [--titulo <t>] [--artista <t>] [--album <t>] \
-[--artista-album <t>] [--genero <t>] [--compositor <t>] [--comentario <t>] [--anio <n>] [--pista <n>] [--pistas <n>] \
-[--disco <n>] [--discos <n>] [--portada <imagen>] [--sin-portada] [--estrellas <0-5>] [--reproducciones <n>] [--saltos <n>] [--tipo musica|audiolibro|podcast]";
+const USAGE: &str = "usage: ipodkit-edit [--device] <iPod root> <track> [--title <t>] [--artist <t>] [--album <t>] \
+[--album-artist <t>] [--genre <t>] [--composer <t>] [--comment <t>] [--year <n>] [--track <n>] [--tracks <n>] \
+[--disc <n>] [--discs <n>] [--cover <image>] [--no-cover] [--stars <0-5>] [--plays <n>] [--skips <n>] [--kind music|audiobook|podcast]";
 
-/// Cambios de valoración y reproducciones.
+/// Rating and play count changes.
 #[derive(Default)]
 struct Stats {
     stars: Option<u8>,
@@ -42,60 +42,60 @@ fn parse() -> ipodkit::Result<(bool, String, String, TrackEdit, Stats)> {
     let mut e = TrackEdit::default();
     let mut st = Stats::default();
     let mut args = std::env::args().skip(1);
-    let bad = |m: String| ipodkit::Error::Format(format!("{m}\n{USO}"));
+    let bad = |m: String| ipodkit::Error::Format(format!("{m}\n{USAGE}"));
     while let Some(a) = args.next() {
-        let mut val = || args.next().ok_or_else(|| bad(format!("{a} necesita un valor")));
-        let num = |v: String| v.trim().parse::<u32>().map_err(|_| bad(format!("{a}: '{v}' no es un número")));
+        let mut val = || args.next().ok_or_else(|| bad(format!("{a} needs a value")));
+        let num = |v: String| v.trim().parse::<u32>().map_err(|_| bad(format!("{a}: '{v}' is not a number")));
         match a.as_str() {
-            "--dispositivo" => device = true,
-            "--titulo" => e.title = Some(val()?),
-            "--artista" => e.artist = Some(Some(val()?)),
+            "--device" => device = true,
+            "--title" => e.title = Some(val()?),
+            "--artist" => e.artist = Some(Some(val()?)),
             "--album" => e.album = Some(Some(val()?)),
-            "--artista-album" => e.album_artist = Some(Some(val()?)),
-            "--genero" => e.genre = Some(Some(val()?)),
-            "--compositor" => e.composer = Some(Some(val()?)),
-            "--comentario" => e.comment = Some(Some(val()?)),
-            "--anio" => e.year = Some(num(val()?)?),
-            "--pista" => e.track_number = Some(num(val()?)?),
-            "--pistas" => e.track_count = Some(num(val()?)?),
-            "--disco" => e.disc_number = Some(num(val()?)?),
-            "--discos" => e.disc_count = Some(num(val()?)?),
-            "--portada" => e.artwork = Some(Some(std::fs::read(val()?)?)),
-            "--sin-portada" => e.artwork = Some(None),
-            "--estrellas" => {
+            "--album-artist" => e.album_artist = Some(Some(val()?)),
+            "--genre" => e.genre = Some(Some(val()?)),
+            "--composer" => e.composer = Some(Some(val()?)),
+            "--comment" => e.comment = Some(Some(val()?)),
+            "--year" => e.year = Some(num(val()?)?),
+            "--track" => e.track_number = Some(num(val()?)?),
+            "--tracks" => e.track_count = Some(num(val()?)?),
+            "--disc" => e.disc_number = Some(num(val()?)?),
+            "--discs" => e.disc_count = Some(num(val()?)?),
+            "--cover" => e.artwork = Some(Some(std::fs::read(val()?)?)),
+            "--no-cover" => e.artwork = Some(None),
+            "--stars" => {
                 let n = num(val()?)?;
                 if n > 5 {
-                    return Err(bad(format!("--estrellas {n}: de 0 a 5")));
+                    return Err(bad(format!("--stars {n}: must be 0 to 5")));
                 }
                 st.stars = Some(n as u8);
             }
-            "--tipo" => {
+            "--kind" => {
                 e.media_kind = Some(match val()?.as_str() {
-                    "musica" | "música" => MediaKind::Music,
-                    "audiolibro" => MediaKind::Audiobook,
+                    "music" => MediaKind::Music,
+                    "audiobook" => MediaKind::Audiobook,
                     "podcast" => MediaKind::Podcast,
-                    v => return Err(bad(format!("--tipo {v}: musica, audiolibro o podcast"))),
+                    v => return Err(bad(format!("--kind {v}: music, audiobook or podcast"))),
                 })
             }
-            "--reproducciones" => st.plays = Some(num(val()?)?),
-            "--saltos" => st.skips = Some(num(val()?)?),
-            s if s.starts_with("--") => return Err(bad(format!("opción desconocida {s}"))),
+            "--plays" => st.plays = Some(num(val()?)?),
+            "--skips" => st.skips = Some(num(val()?)?),
+            s if s.starts_with("--") => return Err(bad(format!("unknown option {s}"))),
             _ => pos.push(a),
         }
     }
     if pos.len() != 2 {
-        return Err(bad("faltan la raíz del iPod y la canción".into()));
+        return Err(bad("missing the iPod root and the track".into()));
     }
     let song = pos.pop().unwrap();
     Ok((device, pos.pop().unwrap(), song, e, st))
 }
 
-/// Fecha y hora locales de unos segundos Unix (UTC).
+/// Local date and time of some Unix seconds (UTC).
 fn when(t: Option<i64>) -> String {
-    let Some(t) = t else { return "nunca".into() };
+    let Some(t) = t else { return "never".into() };
     let l = ipodkit::localtime::utc_to_local(t);
     let (days, secs) = (l.div_euclid(86_400), l.rem_euclid(86_400));
-    // Días desde 1970 → fecha civil (algoritmo de Howard Hinnant).
+    // Days since 1970 → civil date (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -105,16 +105,16 @@ fn when(t: Option<i64>) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{d:02}/{m:02}/{y} {:02}:{:02}", secs / 3600, secs / 60 % 60)
+    format!("{y}-{m:02}-{d:02} {:02}:{:02}", secs / 3600, secs / 60 % 60)
 }
 
 fn show_stats(s: &ipodkit::stats::TrackStats) {
     let stars = (s.rating / 20) as usize;
     for (k, v) in [
-        ("valoración", format!("{}{}", "★".repeat(stars), "☆".repeat(5 - stars))),
-        ("reproducciones", format!("{} ({} nuevas en el iPod)", s.play_count, s.new_plays)),
-        ("saltos", format!("{} ({} nuevos)", s.skip_count, s.new_skips)),
-        ("última vez", when(s.last_played)),
+        ("rating", format!("{}{}", "★".repeat(stars), "☆".repeat(5 - stars))),
+        ("plays", format!("{} ({} new on the iPod)", s.play_count, s.new_plays)),
+        ("skips", format!("{} ({} new)", s.skip_count, s.new_skips)),
+        ("last played", when(s.last_played)),
     ] {
         println!("  {:<19}{v}", format!("{k}:"));
     }
@@ -123,21 +123,21 @@ fn show_stats(s: &ipodkit::stats::TrackStats) {
 fn show(t: &TrackTags) {
     let o = |v: &Option<String>| v.clone().unwrap_or_else(|| "—".into());
     for (k, v) in [
-        ("título", t.title.clone()),
-        ("artista", o(&t.artist)),
-        ("álbum", o(&t.album)),
-        ("artista del álbum", o(&t.album_artist)),
-        ("género", o(&t.genre)),
-        ("compositor", o(&t.composer)),
-        ("comentario", o(&t.comment)),
-        ("año", t.year.to_string()),
-        ("pista", format!("{} de {}", t.track_number, t.track_count)),
-        ("disco", format!("{} de {}", t.disc_number, t.disc_count)),
+        ("title", t.title.clone()),
+        ("artist", o(&t.artist)),
+        ("album", o(&t.album)),
+        ("album artist", o(&t.album_artist)),
+        ("genre", o(&t.genre)),
+        ("composer", o(&t.composer)),
+        ("comment", o(&t.comment)),
+        ("year", t.year.to_string()),
+        ("track", format!("{} of {}", t.track_number, t.track_count)),
+        ("disc", format!("{} of {}", t.disc_number, t.disc_count)),
         (
-            "tipo",
+            "kind",
             match t.media_kind {
-                MediaKind::Music => "música",
-                MediaKind::Audiobook => "audiolibro",
+                MediaKind::Music => "music",
+                MediaKind::Audiobook => "audiobook",
                 MediaKind::Podcast => "podcast",
             }
             .into(),
@@ -153,10 +153,10 @@ fn run() -> ipodkit::Result<()> {
     let ipod = Ipod::open(root)?;
     let found = ipod.find_tracks(&song)?;
     let t = match found.len() {
-        0 => return Err(ipodkit::Error::NotFound(format!("canción '{song}'"))),
+        0 => return Err(ipodkit::Error::NotFound(format!("track '{song}'"))),
         1 => &found[0],
         n => {
-            let mut msg = format!("'{song}' coincide con {n} canciones; no se hace nada. Indica el id:");
+            let mut msg = format!("'{song}' matches {n} tracks; nothing done. Give the id:");
             for t in &found {
                 msg += &format!("\n  [{}] {} — {} ({})", t.id, t.artist().unwrap_or("?"), t.title().unwrap_or("?"), t.album().unwrap_or("?"));
             }
@@ -186,7 +186,7 @@ fn run() -> ipodkit::Result<()> {
     }
     if root.parent().is_none() && !device {
         return Err(ipodkit::Error::Format(format!(
-            "{} es la raíz de una unidad: añade --dispositivo si de verdad quieres modificar el iPod",
+            "{} is the root of a drive: add --device if you really want to modify the iPod",
             root.display()
         )));
     }
@@ -202,29 +202,29 @@ fn run() -> ipodkit::Result<()> {
     }
     b.refresh_smart_playlists(rnd)?;
     b.commit()?;
-    println!("Editada [{}]:", t.id);
+    println!("Edited [{}]:", t.id);
     show(&r.after);
     show_stats(&ipod.track_stats(t.dbid)?);
     match (r.artwork, &edit.artwork) {
-        (Some((id, true)), _) => println!("  portada: reutilizada la imagen {id}"),
-        (Some((id, false)), _) => println!("  portada: imagen nueva {id}"),
-        (None, Some(None)) => println!("  portada: quitada"),
+        (Some((id, true)), _) => println!("  cover: reused image {id}"),
+        (Some((id, false)), _) => println!("  cover: new image {id}"),
+        (None, Some(None)) => println!("  cover: removed"),
         _ => {}
     }
     if let Some(a) = r.artwork_removed {
-        println!("  la imagen {a} ya no la usaba ninguna canción: borrada");
+        println!("  image {a} was no longer used by any track: deleted");
     }
     if r.album_removed {
-        println!("  el álbum anterior se ha quedado vacío: borrado");
+        println!("  the previous album was left empty: deleted");
     }
     if r.artist_removed {
-        println!("  el artista de álbum anterior se ha quedado sin canciones: borrado");
+        println!("  the previous album artist has no tracks left: deleted");
     }
     let v = ipod.verify_hashab()?;
     println!(
-        "Firmas: .cbk {} / iTunesCDB {}",
-        if v.cbk_ok { "válida" } else { "NO válida" },
-        if v.itunesdb_ok { "válida" } else { "NO válida" }
+        "Signatures: .cbk {} / iTunesCDB {}",
+        if v.cbk_ok { "valid" } else { "NOT valid" },
+        if v.itunesdb_ok { "valid" } else { "NOT valid" }
     );
     Ok(())
 }

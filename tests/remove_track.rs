@@ -1,4 +1,4 @@
-//! Borrado de canciones sobre una copia de la base real (testdata/, no incluida en git).
+//! Removing tracks from a copy of the real database (testdata/, not in git).
 
 use ipodkit::artwork::ArtworkDb;
 use ipodkit::audio::TrackInfo;
@@ -39,7 +39,7 @@ fn count(ipod: &Ipod, db: &str, table: &str) -> i64 {
     c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap()
 }
 
-/// (dbid, id de portada) de cada canción, leídos del mhit.
+/// (dbid, artwork id) of every track, read from the mhit.
 fn track_art(ipod: &Ipod) -> Vec<(u64, u32)> {
     let raw = DbFile::parse(&std::fs::read(ipod.itunesdb_path().unwrap()).unwrap()).unwrap();
     let ds = raw.datasets.iter().find(|d| d.header_u32(12) == Some(1)).unwrap();
@@ -54,7 +54,7 @@ fn artdb(ipod: &Ipod) -> ArtworkDb {
     ArtworkDb::parse(&std::fs::read(ipod.artwork_dir().join("ArtworkDB")).unwrap()).unwrap()
 }
 
-/// Píxeles de cada imagen en cada formato: {(id, formato) -> píxeles}.
+/// Pixels of every image in every format: {(id, format) -> pixels}.
 fn all_pixels(ipod: &Ipod) -> HashMap<(u32, u32), Vec<u8>> {
     let db = artdb(ipod);
     let mut out = HashMap::new();
@@ -83,12 +83,12 @@ fn check_consistent(ipod: &Ipod, expected: usize) {
     assert_eq!(master.track_ids.len(), expected);
     let ids: Vec<u32> = db.tracks.iter().map(|t| t.id).collect();
     for p in db.playlists.iter().chain(&db.podcast_playlists) {
-        assert!(p.track_ids.iter().all(|i| ids.contains(i)), "lista {:?} apunta a una canción borrada", p.name);
+        assert!(p.track_ids.iter().all(|i| ids.contains(i)), "playlist {:?} points to a removed track", p.name);
     }
-    // Toda canción con portada apunta a una imagen que existe.
+    // Every track with artwork points to an image that exists.
     let images: Vec<u32> = artdb(ipod).images().iter().map(|m| m.header_u32(0x10).unwrap()).collect();
     for (dbid, art) in track_art(ipod) {
-        assert!(art == 0 || images.contains(&art), "canción {dbid:#x} apunta a la imagen {art}, que no existe");
+        assert!(art == 0 || images.contains(&art), "track {dbid:#x} points to image {art}, which does not exist");
     }
     for d in ["Library.itdb", "Locations.itdb", "Dynamic.itdb"] {
         let c = Connection::open(ipod.itlp_dir().join(d)).unwrap();
@@ -100,11 +100,11 @@ fn check_consistent(ipod: &Ipod, expected: usize) {
 }
 
 #[test]
-fn borra_cancion_de_album_compartido() {
-    let Some(f) = fixture("compartido") else { return };
+fn removes_track_from_shared_album() {
+    let Some(f) = fixture("shared") else { return };
     let before = f.copy.database().unwrap();
     let arts = track_art(&f.copy);
-    // Una canción cuyo álbum y portada comparten otras canciones.
+    // A track whose album and artwork are shared with other tracks.
     let t = before
         .tracks
         .iter()
@@ -117,7 +117,7 @@ fn borra_cancion_de_album_compartido() {
         .unwrap()
         .clone();
     let audio = f.copy.control_dir().join("Music").join(t.ipod_path().unwrap()[":iPod_Control:Music:".len()..].replace(':', "/"));
-    // La copia no lleva los MP3: se pone uno de relleno en su sitio.
+    // The copy has no MP3s: put a placeholder in its place.
     std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
     std::fs::write(&audio, b"audio").unwrap();
     let pixels = all_pixels(&f.copy);
@@ -126,21 +126,21 @@ fn borra_cancion_de_album_compartido() {
     let r = f.copy.remove_track(t.dbid, &hashab::LIBGPOD_RND).unwrap();
     assert_eq!(r.id, t.id);
     assert!(!r.album_removed && r.artwork_removed.is_none());
-    assert!(!audio.exists(), "el audio sigue ahí");
+    assert!(!audio.exists(), "the audio is still there");
 
     check_consistent(&f.copy, before.tracks.len() - 1);
     let after = f.copy.database().unwrap();
     assert_eq!(after.albums.len(), before.albums.len());
     assert!(after.tracks.iter().all(|x| x.dbid != t.dbid));
-    // Las portadas no cambian.
+    // The artwork does not change.
     assert_eq!(all_pixels(&f.copy), pixels);
     let now: Vec<u64> = ITHMB.iter().map(|n| std::fs::metadata(f.copy.artwork_dir().join(n)).unwrap().len()).collect();
     assert_eq!(now, sizes);
 }
 
 #[test]
-fn anadir_y_borrar_deja_todo_como_estaba() {
-    let Some(f) = fixture("idavuelta") else { return };
+fn add_then_remove_leaves_everything_as_it_was() {
+    let Some(f) = fixture("roundtrip") else { return };
     let lib_path = f.copy.itlp_dir().join("Library.itdb");
     let tables = ["album", "artist", "genre_map", "composer", "track_artist"];
     let counts: Vec<i64> = tables.iter().map(|t| count(&f.copy, "Library.itdb", t)).collect();
@@ -153,14 +153,14 @@ fn anadir_y_borrar_deja_todo_como_estaba() {
     };
     let go0 = genre_orders(&lib_path);
 
-    // Canción con álbum, artista, género, compositor y portada nuevos (PNG: no coincide con ninguna).
+    // Track with a new album, artist, genre, composer and artwork (PNG: matches none).
     let mut info = TrackInfo::from_file(&f.mp3).unwrap();
-    info.title = "Canción de prueba".into();
-    info.artist = Some("Artista de Prueba".into());
+    info.title = "Test song".into();
+    info.artist = Some("Test Artist".into());
     info.album_artist = None;
-    info.album = Some("Álbum de Prueba".into());
-    info.genre = Some("Aaa Género de Prueba".into()); // primero en orden: desplaza a todos
-    info.composer = Some("Compositor de Prueba".into());
+    info.album = Some("Test Album".into());
+    info.genre = Some("Aaa Test Genre".into()); // first in order: shifts all the others
+    info.composer = Some("Test Composer".into());
     let mut png = Vec::new();
     image::load_from_memory(info.artwork.as_deref().unwrap())
         .unwrap()
@@ -180,19 +180,19 @@ fn anadir_y_borrar_deja_todo_como_estaba() {
     assert_eq!(now, counts, "{tables:?}");
     let db1 = f.copy.database().unwrap();
     assert_eq!((db1.albums.len(), db1.artists.len()), (db0.albums.len(), db0.artists.len()));
-    assert_eq!(genre_orders(&lib_path), go0, "genre_order no ha vuelto a su valor");
+    assert_eq!(genre_orders(&lib_path), go0, "genre_order did not return to its value");
     for (n, b) in ITHMB.iter().zip(&ithmb) {
-        assert!(&std::fs::read(f.copy.artwork_dir().join(n)).unwrap() == b, "{n} no ha vuelto a su estado");
+        assert!(&std::fs::read(f.copy.artwork_dir().join(n)).unwrap() == b, "{n} did not return to its state");
     }
     assert_eq!(artdb(&f.copy).images().len(), 51);
 }
 
 #[test]
-fn portada_compartida_cambia_de_dueno() {
-    let Some(f) = fixture("dueno") else { return };
+fn shared_artwork_changes_owner() {
+    let Some(f) = fixture("owner") else { return };
     let arts = track_art(&f.copy);
     let db = artdb(&f.copy);
-    // Una imagen compartida cuya canción de referencia existe.
+    // A shared image whose reference track exists.
     let (img, owner) = db
         .images()
         .iter()
@@ -210,11 +210,11 @@ fn portada_compartida_cambia_de_dueno() {
 }
 
 #[test]
-fn quitar_imagen_compacta_los_ithmb() {
-    let Some(f) = fixture("compacta") else { return };
+fn removing_an_image_compacts_the_ithmb_files() {
+    let Some(f) = fixture("compact") else { return };
     let used: Vec<u32> = track_art(&f.copy).iter().map(|a| a.1).collect();
     let mut db = artdb(&f.copy);
-    // Una imagen que ninguna canción usa (iTunes deja algunas) y que no es la última.
+    // An image no track uses (iTunes leaves a few behind) that is not the last one.
     let ids: Vec<u32> = db.images().iter().map(|m| m.header_u32(0x10).unwrap()).collect();
     let victim = *ids[..ids.len() - 1].iter().find(|id| !used.contains(id)).unwrap();
     let before = all_pixels(&f.copy);
@@ -226,7 +226,7 @@ fn quitar_imagen_compacta_los_ithmb() {
     let after = all_pixels(&f.copy);
     assert_eq!(after.len(), before.len() - 4);
     for (k, px) in &after {
-        assert!(before[k] == *px, "la imagen {k:?} ha cambiado al compactar");
+        assert!(before[k] == *px, "image {k:?} changed during compaction");
     }
     for ((n, s), img) in ITHMB.iter().zip(&sizes).zip([115200u64, 5000, 15488, 6728]) {
         assert_eq!(std::fs::metadata(f.copy.artwork_dir().join(n)).unwrap().len(), s - img, "{n}");

@@ -1,18 +1,18 @@
-//! Lotes: muchas operaciones (añadir, editar, borrar, listas) con una sola escritura de la
-//! base de datos en el iPod.
+//! Batches: many operations (add, edit, remove, playlists) with a single write of the
+//! database to the iPod.
 //!
-//! `Ipod::batch` copia la base (`iTunes`, `Artwork` y `SysInfoExtended`) a una carpeta
-//! temporal del equipo. El lote se usa como un `Ipod` más (implementa `Deref<Target = Ipod>`):
-//! las operaciones leen y escriben esa copia, que es mucho más rápido que el iPod. El audio
-//! de las canciones nuevas sí se copia directamente al iPod; el de las borradas se quita al
-//! confirmar.
+//! `Ipod::batch` copies the database (`iTunes`, `Artwork` and `SysInfoExtended`) to a
+//! temporary folder on the computer. The batch is used like any other `Ipod` (it implements
+//! `Deref<Target = Ipod>`): operations read and write that copy, which is much faster than
+//! the iPod. Audio for new tracks is copied straight to the iPod; audio for removed tracks
+//! is deleted on commit.
 //!
-//! - `commit` copia al iPod solo los archivos de la base que han cambiado (cada uno con
-//!   escritura temporal + renombrar; iTunesCDB el último), borra el audio pendiente y limpia.
-//! - `abort`, o soltar el lote sin confirmar, deja el iPod como estaba y borra el audio que
-//!   se hubiera copiado.
+//! - `commit` copies to the iPod only the database files that changed (each one written to a
+//!   temporary file and renamed; iTunesCDB last), deletes the pending audio and cleans up.
+//! - `abort`, or dropping the batch without committing, leaves the iPod as it was and deletes
+//!   any audio that was copied.
 //!
-//! Mientras el lote está abierto no hay que usar el `Ipod` original para escribir.
+//! While the batch is open, do not use the original `Ipod` for writing.
 
 use crate::{Error, Ipod, Result};
 use sha1::{Digest, Sha1};
@@ -20,22 +20,22 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// Estado compartido por el `Ipod` de trabajo de un lote.
+/// State shared by a batch's working `Ipod`.
 #[derive(Debug)]
 pub(crate) struct Staging {
-    /// `iPod_Control/Music` del iPod de verdad.
+    /// `iPod_Control/Music` of the real iPod.
     pub music: PathBuf,
-    /// Audio copiado al iPod durante el lote (se borra si se cancela).
+    /// Audio copied to the iPod during the batch (deleted if the batch is aborted).
     pub added: Mutex<Vec<PathBuf>>,
-    /// Audio que hay que borrar del iPod al confirmar.
+    /// Audio to delete from the iPod on commit.
     pub deleted: Mutex<Vec<PathBuf>>,
 }
 
-/// Carpetas de la base que se copian y se devuelven (en este orden: iTunes al final).
+/// Database folders that are copied out and back (in this order: iTunes last).
 const DIRS: [&str; 2] = ["Artwork", "iTunes"];
 
-/// Archivos que no se copian al lote: temporales de SQLite y `iTunesControl` (20 MB que
-/// ipodkit nunca lee ni cambia). Al confirmar tampoco se tocan.
+/// Files not copied to the batch: SQLite temporaries and `iTunesControl` (20 MB that
+/// ipodkit never reads or changes). They are not touched on commit either.
 fn skip(name: &str) -> bool {
     name == "iTunesControl"
         || name.ends_with("-journal") || name.ends_with("-wal") || name.ends_with("-shm") || name.ends_with(".tmp")
@@ -46,7 +46,7 @@ fn hash(p: &Path) -> Result<(u64, [u8; 20])> {
     Ok((data.len() as u64, Sha1::digest(&data).into()))
 }
 
-/// Archivos de `dir` (relativos a `base`) con su tamaño y SHA1.
+/// Files in `dir` (relative to `base`) with their size and SHA1.
 fn snapshot(base: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, (u64, [u8; 20])>) -> Result<()> {
     if !dir.is_dir() {
         return Ok(());
@@ -77,24 +77,24 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Lo que ha hecho `Batch::commit`.
+/// What `Batch::commit` did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BatchSummary {
-    /// Archivos de la base escritos en el iPod (relativos a `iPod_Control`).
+    /// Database files written to the iPod (relative to `iPod_Control`).
     pub written: Vec<PathBuf>,
-    /// Archivos de la base quitados del iPod (p. ej. un .ithmb vacío).
+    /// Database files removed from the iPod (e.g. an empty .ithmb).
     pub removed: Vec<PathBuf>,
-    /// Archivos de audio borrados del iPod.
+    /// Audio files deleted from the iPod.
     pub audio_deleted: usize,
 }
 
-/// Un lote abierto con `Ipod::batch`.
+/// A batch opened with `Ipod::batch`.
 pub struct Batch {
-    /// `iPod_Control` del iPod de verdad.
+    /// `iPod_Control` of the real iPod.
     target: PathBuf,
     stage: Ipod,
     dir: PathBuf,
-    /// Estado de la base al abrir el lote (relativo a `iPod_Control`).
+    /// Database state when the batch was opened (relative to `iPod_Control`).
     before: BTreeMap<PathBuf, (u64, [u8; 20])>,
     done: bool,
 }
@@ -107,12 +107,12 @@ impl std::ops::Deref for Batch {
 }
 
 impl Ipod {
-    /// Abre un lote sobre este iPod. Ver el módulo [`crate::batch`].
+    /// Opens a batch on this iPod. See the [`crate::batch`] module.
     pub fn batch(&self) -> Result<Batch> {
         if self.staging.is_some() {
-            return Err(Error::Format("ya es un lote: no se pueden anidar".into()));
+            return Err(Error::Format("already a batch: batches cannot be nested".into()));
         }
-        let dir = std::env::temp_dir().join(format!("ipodkit-lote-{}-{:016x}", std::process::id(), crate::add::random_u64()));
+        let dir = std::env::temp_dir().join(format!("ipodkit-batch-{}-{:016x}", std::process::id(), crate::add::random_u64()));
         let r = (|| -> Result<Batch> {
             let ctl = dir.join("iPod_Control");
             for d in DIRS {
@@ -143,7 +143,7 @@ impl Ipod {
         r
     }
 
-    /// `iPod_Control/Music` donde va el audio (en un lote, el del iPod de verdad).
+    /// `iPod_Control/Music` where the audio goes (in a batch, the real iPod's).
     pub(crate) fn music_dir(&self) -> PathBuf {
         match &self.staging {
             Some(s) => s.music.clone(),
@@ -151,19 +151,19 @@ impl Ipod {
         }
     }
 
-    /// Anota un archivo de audio recién copiado (en un lote, para borrarlo si se cancela).
+    /// Records a freshly copied audio file (in a batch, so it can be deleted on abort).
     pub(crate) fn note_added_audio(&self, path: &Path) {
         if let Some(s) = &self.staging {
             s.added.lock().unwrap().push(path.to_path_buf());
         }
     }
 
-    /// Borra un archivo de audio (en un lote, al confirmar). No es error que no exista.
+    /// Deletes an audio file (in a batch, on commit). A missing file is not an error.
     pub(crate) fn delete_audio(&self, path: &Path) -> Result<()> {
         if let Some(s) = &self.staging {
             let mut added = s.added.lock().unwrap();
             if let Some(i) = added.iter().position(|p| p == path) {
-                // Añadido y borrado en el mismo lote: ya no hace falta.
+                // Added and removed in the same batch: no longer needed.
                 added.remove(i);
             } else {
                 s.deleted.lock().unwrap().push(path.to_path_buf());
@@ -179,12 +179,12 @@ impl Ipod {
 }
 
 impl Batch {
-    /// Carpeta temporal donde está la copia de trabajo.
+    /// Temporary folder holding the working copy.
     pub fn work_dir(&self) -> &Path {
         &self.dir
     }
 
-    /// Escribe en el iPod los cambios del lote.
+    /// Writes the batch's changes to the iPod.
     pub fn commit(mut self) -> Result<BatchSummary> {
         let ctl = self.dir.join("iPod_Control");
         let mut after = BTreeMap::new();
@@ -192,7 +192,7 @@ impl Batch {
             snapshot(&ctl, &ctl.join(d), &mut after)?;
         }
         let mut changed: Vec<&PathBuf> = after.iter().filter(|(p, h)| self.before.get(*p) != Some(h)).map(|(p, _)| p).collect();
-        // iTunesCDB/iTunesDB al final: es la base que el iPod mira primero.
+        // iTunesCDB/iTunesDB last: it is the database the iPod looks at first.
         changed.sort_by_key(|p| {
             let n = p.file_name().unwrap_or_default().to_string_lossy().to_string();
             (n == "iTunesCDB" || n == "iTunesDB", p.starts_with("iTunes"), (*p).clone())
@@ -216,7 +216,7 @@ impl Batch {
                 Err(e) => return Err(e.into()),
             }
         }
-        self.done = true; // a partir de aquí la base del iPod ya es la nueva
+        self.done = true; // from here on the iPod's database is the new one
         let s = self.stage.staging.as_ref().unwrap();
         for p in s.deleted.lock().unwrap().drain(..) {
             match std::fs::remove_file(&p) {
@@ -230,7 +230,7 @@ impl Batch {
         Ok(out)
     }
 
-    /// Descarta el lote: el iPod queda como estaba y se borra el audio copiado.
+    /// Discards the batch: the iPod stays as it was and the copied audio is deleted.
     pub fn abort(mut self) -> Result<()> {
         self.rollback()
     }

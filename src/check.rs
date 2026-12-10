@@ -1,8 +1,8 @@
-//! Revisar la biblioteca del iPod y reparar lo que se pueda.
+//! Check the iPod library and repair what can be repaired.
 //!
-//! `Ipod::check` solo lee y devuelve la lista de problemas. `Ipod::repair` arregla los que
-//! tienen arreglo seguro dentro de un lote (si algo falla, el iPod queda como estaba) y
-//! vuelve a revisar.
+//! `Ipod::check` only reads and returns the list of problems. `Ipod::repair` fixes those that
+//! can be fixed safely inside a batch (if anything fails, the iPod is left as it was) and
+//! checks again.
 
 use crate::add::{child_text, dataset_list, hu32, hu64};
 use crate::artwork::ArtworkDb;
@@ -15,62 +15,62 @@ use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
-/// Un problema encontrado.
+/// A problem found.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Problem {
-    /// Las firmas no son válidas: el iPod puede no reconocer la biblioteca.
+    /// The signatures are invalid: the iPod may not recognise the library.
     BadSignature { cbk_ok: bool, itunesdb_ok: bool },
-    /// Archivo de audio en `iPod_Control/Music` que no es de ninguna canción (ocupa espacio).
+    /// Audio file in `iPod_Control/Music` that belongs to no track (takes up space).
     OrphanAudio { path: PathBuf, size: u64 },
-    /// Canción cuyo archivo de audio no está.
+    /// Track whose audio file is missing.
     MissingAudio { dbid: u64, title: String, path: PathBuf },
-    /// Portada guardada que no usa ninguna canción.
+    /// Stored cover that no track uses.
     UnusedArtwork { image_id: u32 },
-    /// Canción que apunta a una portada que no existe.
+    /// Track pointing to a cover that does not exist.
     BrokenArtwork { dbid: u64, title: String, image_id: u32 },
-    /// Lista con entradas de canciones que ya no existen.
+    /// Playlist with entries for tracks that no longer exist.
     PlaylistDanglingTracks { playlist: String, count: usize },
-    /// Lista sin fila en `container_ui`: el iPod no la muestra.
+    /// Playlist without a row in `container_ui`: the iPod does not show it.
     PlaylistHidden { playlist: String, pid: i64 },
-    /// Recuento de canciones de un álbum mal guardado.
+    /// Album with a wrong stored track count.
     AlbumCountWrong { album: String, pid: i64, stored: i64, real: i64 },
-    /// Canción que está en iTunesCDB pero no en Library.itdb, o al revés.
+    /// Track that is in iTunesCDB but not in Library.itdb, or the other way round.
     TrackMismatch { dbid: u64, title: String, only_in: &'static str },
-    /// Referencias rotas dentro de la base (p. ej. canciones con un álbum que no existe).
+    /// Broken references inside the database (e.g. tracks with an album that does not exist).
     BrokenReference { what: String, count: usize },
-    /// `PRAGMA integrity_check` falla en una base SQLite.
+    /// `PRAGMA integrity_check` fails on an SQLite database.
     SqliteCorrupt { file: String, message: String },
 }
 
 impl Problem {
-    /// Descripción para mostrar.
+    /// Description for display.
     pub fn describe(&self) -> String {
         match self {
             Problem::BadSignature { cbk_ok, itunesdb_ok } => format!(
-                "firmas no válidas (Locations.itdb.cbk {}, iTunesCDB {})",
-                if *cbk_ok { "bien" } else { "mal" },
-                if *itunesdb_ok { "bien" } else { "mal" }
+                "invalid signatures (Locations.itdb.cbk {}, iTunesCDB {})",
+                if *cbk_ok { "ok" } else { "bad" },
+                if *itunesdb_ok { "ok" } else { "bad" }
             ),
             Problem::OrphanAudio { path, size } => {
-                format!("archivo de audio sin canción: {} ({:.1} MB)", path.display(), *size as f64 / 1e6)
+                format!("audio file without a track: {} ({:.1} MB)", path.display(), *size as f64 / 1e6)
             }
-            Problem::MissingAudio { title, path, .. } => format!("'{title}': falta su archivo {}", path.display()),
-            Problem::UnusedArtwork { image_id } => format!("portada {image_id} sin usar"),
-            Problem::BrokenArtwork { title, image_id, .. } => format!("'{title}': su portada {image_id} no existe"),
+            Problem::MissingAudio { title, path, .. } => format!("'{title}': its file {} is missing", path.display()),
+            Problem::UnusedArtwork { image_id } => format!("cover {image_id} is unused"),
+            Problem::BrokenArtwork { title, image_id, .. } => format!("'{title}': its cover {image_id} does not exist"),
             Problem::PlaylistDanglingTracks { playlist, count } => {
-                format!("lista '{playlist}': {count} entradas de canciones que ya no existen")
+                format!("playlist '{playlist}': {count} entries for tracks that no longer exist")
             }
-            Problem::PlaylistHidden { playlist, .. } => format!("lista '{playlist}': el iPod no la muestra (falta container_ui)"),
+            Problem::PlaylistHidden { playlist, .. } => format!("playlist '{playlist}': the iPod does not show it (container_ui missing)"),
             Problem::AlbumCountWrong { album, stored, real, .. } => {
-                format!("álbum '{album}': dice tener {stored} canciones y tiene {real}")
+                format!("album '{album}': claims {stored} tracks but has {real}")
             }
-            Problem::TrackMismatch { title, only_in, .. } => format!("'{title}' solo está en {only_in}"),
-            Problem::BrokenReference { what, count } => format!("{count} referencias rotas: {what}"),
-            Problem::SqliteCorrupt { file, message } => format!("{file} dañada: {message}"),
+            Problem::TrackMismatch { title, only_in, .. } => format!("'{title}' is only in {only_in}"),
+            Problem::BrokenReference { what, count } => format!("{count} broken references: {what}"),
+            Problem::SqliteCorrupt { file, message } => format!("{file} is corrupt: {message}"),
         }
     }
 
-    /// ¿Lo arregla `repair` con estas opciones?
+    /// Does `repair` fix it with these options?
     pub fn fixable(&self, opts: &RepairOptions) -> bool {
         match self {
             Problem::OrphanAudio { .. } => opts.orphans != OrphanAction::Keep,
@@ -81,50 +81,50 @@ impl Problem {
     }
 }
 
-/// Qué hacer con el audio que no es de ninguna canción.
+/// What to do with audio that belongs to no track.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OrphanAction {
-    /// Dejarlo (solo se informa).
+    /// Leave it (only reported).
     #[default]
     Keep,
-    /// Borrarlo.
+    /// Delete it.
     Delete,
-    /// Añadirlo a la biblioteca con los datos de sus etiquetas (si es MP3 o AAC).
+    /// Add it to the library using its tags (if it is MP3 or AAC).
     Adopt,
 }
 
-/// Qué arreglar además de lo que siempre es seguro.
+/// What to fix besides what is always safe.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RepairOptions {
     pub orphans: OrphanAction,
-    /// Quitar de la biblioteca las canciones cuyo archivo falta.
+    /// Remove from the library the tracks whose file is missing.
     pub remove_missing: bool,
 }
 
-/// Resultado de `repair`.
+/// Result of `repair`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepairReport {
-    /// Problemas que había y ya no están.
+    /// Problems that were there and are gone now.
     pub fixed: Vec<Problem>,
-    /// Problemas que quedan tras reparar.
+    /// Problems left after repairing.
     pub remaining: Vec<Problem>,
-    /// Archivos huérfanos añadidos a la biblioteca: (archivo original, id de la canción).
+    /// Orphan files added to the library: (original file, track id).
     pub adopted: Vec<(PathBuf, u32)>,
 }
 
 const MUSIC_PREFIX: &str = ":iPod_Control:Music:";
 
-/// Ruta relativa a Music, en minúsculas y con `/` (para comparar).
+/// Path relative to Music, lowercased and with `/` (for comparing).
 fn music_key(rel: &str) -> String {
     rel.replace(['\\', ':'], "/").trim_start_matches('/').to_lowercase()
 }
 
 impl Ipod {
-    /// Revisa la biblioteca. Solo lee.
+    /// Checks the library. Read-only.
     pub fn check(&self) -> Result<Vec<Problem>> {
         let mut out = Vec::new();
 
-        // --- firmas ---
+        // --- signatures ---
         let v = self.verify_hashab()?;
         if !v.cbk_ok || !v.itunesdb_ok {
             out.push(Problem::BadSignature { cbk_ok: v.cbk_ok, itunesdb_ok: v.itunesdb_ok });
@@ -180,12 +180,12 @@ impl Ipod {
         let artists: HashSet<u32> = dataset_list(&mut db, 8).map(|l| l.iter().map(|a| hu32(a, 0x10)).collect()).unwrap_or_default();
         let bad_album = tracks.iter().filter(|t| t.album != 0 && !albums.contains(&t.album)).count();
         if bad_album > 0 {
-            out.push(Problem::BrokenReference { what: "canciones de iTunesCDB con un álbum (mhia) que no existe".into(), count: bad_album });
+            out.push(Problem::BrokenReference { what: "iTunesCDB tracks with an album (mhia) that does not exist".into(), count: bad_album });
         }
         let bad_artist = tracks.iter().filter(|t| t.artist != 0 && !artists.contains(&t.artist)).count();
         if bad_artist > 0 {
             out.push(Problem::BrokenReference {
-                what: "canciones de iTunesCDB con un artista de álbum (mhii) que no existe".into(),
+                what: "iTunesCDB tracks with an album artist (mhii) that does not exist".into(),
                 count: bad_artist,
             });
         }
@@ -221,12 +221,12 @@ impl Ipod {
             }
         }
 
-        // --- portadas ---
+        // --- covers ---
         let artdb = self.artwork_dir().join("ArtworkDB");
         if artdb.exists() {
             let art = ArtworkDb::parse(&std::fs::read(&artdb)?)?;
             let images: Vec<u32> = art.images().iter().filter_map(|m| m.header_u32(0x10)).collect();
-            // Usadas: las de iTunesCDB y, por si acaso, las que nombre Library.itdb.
+            // Used: those in iTunesCDB and, just in case, those named by Library.itdb.
             let mut used: HashSet<u32> = tracks.iter().map(|t| t.art).filter(|&a| a != 0).collect();
             let lib = Connection::open_with_flags(itlp.join("Library.itdb"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let cached: Vec<i64> = lib
@@ -258,11 +258,11 @@ impl Ipod {
             out.push(Problem::TrackMismatch { dbid: *p as u64, title: title.clone(), only_in: "Library.itdb" });
         }
         for (col, table, key, what) in [
-            ("album_pid", "album", "pid", "canciones con un álbum que no existe"),
-            ("artist_pid", "artist", "pid", "canciones con un artista de álbum que no existe"),
-            ("track_artist_pid", "track_artist", "pid", "canciones con un artista que no existe"),
-            ("composer_pid", "composer", "pid", "canciones con un compositor que no existe"),
-            ("genre_id", "genre_map", "id", "canciones con un género que no existe"),
+            ("album_pid", "album", "pid", "tracks with an album that does not exist"),
+            ("artist_pid", "artist", "pid", "tracks with an album artist that does not exist"),
+            ("track_artist_pid", "track_artist", "pid", "tracks with an artist that does not exist"),
+            ("composer_pid", "composer", "pid", "tracks with a composer that does not exist"),
+            ("genre_id", "genre_map", "id", "tracks with a genre that does not exist"),
         ] {
             let n: i64 = lib.query_row(
                 &format!("SELECT COUNT(*) FROM item WHERE COALESCE({col},0) != 0 AND {col} NOT IN (SELECT {key} FROM {table})"),
@@ -284,7 +284,7 @@ impl Ipod {
             out.push(Problem::AlbumCountWrong { album, pid, stored, real });
         }
 
-        // --- listas ---
+        // --- playlists ---
         let containers: Vec<(i64, String)> = lib
             .prepare("SELECT pid, COALESCE(name, '') FROM container ORDER BY name_order")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -330,8 +330,8 @@ impl Ipod {
         Ok(out)
     }
 
-    /// Repara lo que tiene arreglo con estas opciones (en un lote: si algo falla, el iPod
-    /// queda como estaba) y vuelve a revisar.
+    /// Repairs what can be fixed with these options (in a batch: if anything fails, the iPod
+    /// is left as it was) and checks again.
     pub fn repair(&self, opts: &RepairOptions, rnd: &[u8; 23]) -> Result<RepairReport> {
         let before = self.check()?;
         let todo: Vec<&Problem> = before.iter().filter(|p| p.fixable(opts)).collect();
@@ -343,7 +343,7 @@ impl Ipod {
         let b = self.batch()?;
         let mut delete_after: Vec<PathBuf> = Vec::new();
 
-        // 1. Canciones sin audio y portadas rotas.
+        // 1. Tracks without audio and broken covers.
         for p in &todo {
             match p {
                 Problem::MissingAudio { dbid, .. } => {
@@ -355,14 +355,14 @@ impl Ipod {
                 _ => {}
             }
         }
-        // 2. Audio huérfano.
+        // 2. Orphan audio.
         for p in &todo {
             if let Problem::OrphanAudio { path, .. } = p {
                 match opts.orphans {
                     OrphanAction::Keep => {}
                     OrphanAction::Delete => delete_after.push(path.clone()),
                     OrphanAction::Adopt => {
-                        // Solo lo que se puede leer como MP3 o AAC; el resto se queda.
+                        // Only what can be read as MP3 or AAC; the rest stays.
                         if let Ok(info) = TrackInfo::from_file(path) {
                             let a = b.add_track(path, &info, rnd)?;
                             report.adopted.push((path.clone(), a.id));
@@ -372,7 +372,7 @@ impl Ipod {
                 }
             }
         }
-        // 3. Portadas sin usar (se recalculan tras los pasos anteriores).
+        // 3. Unused covers (recomputed after the previous steps).
         let unused: Vec<u32> = b
             .check()?
             .into_iter()
@@ -386,9 +386,9 @@ impl Ipod {
             }
             std::fs::write(&path, art.to_bytes())?;
         }
-        // 4. Listas y álbumes.
+        // 4. Playlists and albums.
         b.fix_playlists_and_albums()?;
-        // 5. Firmas (siempre al final: los pasos anteriores cambian la base).
+        // 5. Signatures (always last: the previous steps change the database).
         b.resign(rnd)?;
         b.commit()?;
 
@@ -405,7 +405,7 @@ impl Ipod {
         Ok(report)
     }
 
-    /// Entradas de listas sin canción, listas sin `container_ui` y recuentos de álbumes.
+    /// Playlist entries without a track, playlists without `container_ui`, and album counts.
     fn fix_playlists_and_albums(&self) -> Result<()> {
         let path = self.itunesdb_path()?;
         let mut db = DbFile::parse(&std::fs::read(&path)?)?;
@@ -417,13 +417,13 @@ impl Ipod {
                     let ch = p.children_mut().unwrap();
                     let n = ch.len();
                     ch.retain(|c| !(&c.tag == b"mhip" && !dbids.contains(&hu64(c, 0x2C))));
-                    // (el escritor recalcula el número de mhip de la cabecera)
+                    // (the writer recomputes the header's mhip count)
                     changed |= ch.len() != n;
                 }
             }
         }
         if changed {
-            // Se firma en `resign`.
+            // Signed in `resign`.
             std::fs::write(&path, db.to_file(None)?)?;
         }
 
@@ -457,7 +457,7 @@ impl Ipod {
         Ok(())
     }
 
-    /// Vuelve a firmar iTunesCDB y `Locations.itdb.cbk` con el estado actual de la base.
+    /// Re-signs iTunesCDB and `Locations.itdb.cbk` for the current state of the database.
     pub fn resign(&self, rnd: &[u8; 23]) -> Result<()> {
         let uuid = self.hashab_uuid()?;
         let path = self.itunesdb_path()?;

@@ -1,4 +1,4 @@
-//! Edición de canciones sobre una copia de la base real (testdata/, no incluida en git).
+//! Editing tracks on a copy of the real database (testdata/, not in git).
 
 use ipodkit::artwork::ArtworkDb;
 use ipodkit::edit::TrackEdit;
@@ -43,7 +43,7 @@ fn counts(ipod: &Ipod) -> Vec<i64> {
     ["album", "artist", "genre_map", "composer", "track_artist", "item"].iter().map(|t| count(ipod, t)).collect()
 }
 
-/// mhit por dbid.
+/// mhit by dbid.
 fn mhit(ipod: &Ipod, dbid: u64) -> ipodkit::tree::Chunk {
     let raw = DbFile::parse(&std::fs::read(ipod.itunesdb_path().unwrap()).unwrap()).unwrap();
     let ds = raw.datasets.iter().find(|d| d.header_u32(12) == Some(1)).unwrap();
@@ -64,7 +64,7 @@ fn ids_in(raw: &DbFile, kind: u32) -> HashSet<u32> {
         .collect()
 }
 
-/// Integridad: iTunesCDB y SQLite coinciden, toda referencia apunta a algo que existe y las firmas valen.
+/// Integrity: iTunesCDB and SQLite agree, every reference points to something that exists and the signatures are valid.
 fn check(ipod: &Ipod) {
     let db = ipod.database().unwrap();
     let raw = DbFile::parse(&std::fs::read(ipod.itunesdb_path().unwrap()).unwrap()).unwrap();
@@ -78,9 +78,9 @@ fn check(ipod: &Ipod) {
     let ds = raw.datasets.iter().find(|d| d.header_u32(12) == Some(1)).unwrap();
     for t in ds.children()[0].children() {
         let (a, r, art) = (t.header_u32(0x120).unwrap(), t.header_u32(0x1E0).unwrap(), t.header_u32(0x160).unwrap());
-        assert!(a == 0 || albums.contains(&a), "mhit apunta al álbum {a}, que no existe");
-        assert!(r == 0 || artists.contains(&r), "mhit apunta al artista {r}, que no existe");
-        assert!(art == 0 || images.contains(&art), "mhit apunta a la imagen {art}, que no existe");
+        assert!(a == 0 || albums.contains(&a), "mhit points to album {a}, which does not exist");
+        assert!(r == 0 || artists.contains(&r), "mhit points to artist {r}, which does not exist");
+        assert!(art == 0 || images.contains(&art), "mhit points to image {art}, which does not exist");
     }
     let c = lib(ipod);
     assert_eq!(count(ipod, "item") as usize, db.tracks.len());
@@ -106,7 +106,7 @@ fn check(ipod: &Ipod) {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(bad, 0, "item.{col} apunta a filas de {table} que no existen");
+        assert_eq!(bad, 0, "item.{col} points to {table} rows that do not exist");
     }
     let wrong: i64 = c
         .query_row(
@@ -115,7 +115,7 @@ fn check(ipod: &Ipod) {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(wrong, 0, "album.item_count no cuadra");
+    assert_eq!(wrong, 0, "album.item_count does not match");
     let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
     assert_eq!(ok, "ok");
     let v = ipod.verify_hashab().unwrap();
@@ -123,14 +123,14 @@ fn check(ipod: &Ipod) {
 }
 
 #[test]
-fn la_base_original_cumple_las_comprobaciones() {
+fn original_database_passes_the_checks() {
     let Some(f) = fixture("original") else { return };
     check(&f.ipod);
 }
 
 #[test]
-fn cambia_textos_y_numeros_y_conserva_lo_demas() {
-    let Some(f) = fixture("textos") else { return };
+fn changes_text_and_numbers_and_keeps_the_rest() {
+    let Some(f) = fixture("text") else { return };
     let ipod = &f.ipod;
     let t = ipod.database().unwrap().tracks[10].clone();
     let before = mhit(ipod, t.dbid);
@@ -138,8 +138,8 @@ fn cambia_textos_y_numeros_y_conserva_lo_demas() {
     let n = counts(ipod);
 
     let e = TrackEdit {
-        title: Some("  Título editado ".into()),
-        comment: Some(Some("comentario de prueba".into())),
+        title: Some("  Edited title ".into()),
+        comment: Some(Some("test comment".into())),
         year: Some(1999),
         track_number: Some(7),
         track_count: Some(12),
@@ -148,13 +148,13 @@ fn cambia_textos_y_numeros_y_conserva_lo_demas() {
         ..Default::default()
     };
     let r = ipod.edit_track(t.dbid, &e, RND).unwrap();
-    assert_eq!(r.after.title, "Título editado");
+    assert_eq!(r.after.title, "Edited title");
     let tags = ipod.track_tags(t.dbid).unwrap();
     assert_eq!(tags, r.after);
     assert_eq!((tags.year, tags.track_number, tags.track_count, tags.disc_number, tags.disc_count), (1999, 7, 12, 1, 2));
-    assert_eq!(tags.comment.as_deref(), Some("comentario de prueba"));
+    assert_eq!(tags.comment.as_deref(), Some("test comment"));
 
-    // Lo no editado sigue igual: id, archivo, reproducciones, álbum, artista, portada.
+    // Whatever was not edited stays the same: id, file, play counts, album, artist, artwork.
     let after = mhit(ipod, t.dbid);
     for off in [0x10usize, 0x18, 0x24, 0x28, 0x50, 0x54, 0x58, 0x68, 0x120, 0x160, 0x1E0] {
         assert_eq!(before.header_u32(off), after.header_u32(off), "mhit {off:#x}");
@@ -169,10 +169,10 @@ fn cambia_textos_y_numeros_y_conserva_lo_demas() {
     let (y, tn, cm): (i64, i64, String) = c
         .query_row("SELECT year, track_number, comment FROM item WHERE pid = ?", [t.dbid as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap();
-    assert_eq!((y, tn, cm.as_str()), (1999, 7, "comentario de prueba"));
+    assert_eq!((y, tn, cm.as_str()), (1999, 7, "test comment"));
     check(ipod);
 
-    // Borrar un campo con texto vacío y título vacío rechazado.
+    // Clearing a field with empty text; an empty title is rejected.
     ipod.edit_track(t.dbid, &TrackEdit { comment: Some(Some("".into())), ..Default::default() }, RND).unwrap();
     assert_eq!(ipod.track_tags(t.dbid).unwrap().comment, None);
     assert!(ipod.edit_track(t.dbid, &TrackEdit { title: Some("  ".into()), ..Default::default() }, RND).is_err());
@@ -180,11 +180,11 @@ fn cambia_textos_y_numeros_y_conserva_lo_demas() {
 }
 
 #[test]
-fn mover_a_album_nuevo_y_volver_deja_todo_igual() {
+fn moving_to_a_new_album_and_back_leaves_everything_as_it_was() {
     let Some(f) = fixture("album") else { return };
     let ipod = &f.ipod;
     let db0 = ipod.database().unwrap();
-    // Una canción de un álbum con varias canciones.
+    // A track from an album with several tracks.
     let t = db0
         .tracks
         .iter()
@@ -206,11 +206,11 @@ fn mover_a_album_nuevo_y_volver_deja_todo_igual() {
     let o0 = orders(ipod);
 
     let to_new = TrackEdit {
-        artist: Some(Some("Aaa Artista Nuevo".into())),
-        album: Some(Some("Aaa Álbum Nuevo".into())),
-        album_artist: Some(Some("Aaa Artista Nuevo".into())),
-        genre: Some(Some("Aaa Género Nuevo".into())),
-        composer: Some(Some("Aaa Compositor Nuevo".into())),
+        artist: Some(Some("Aaa New Artist".into())),
+        album: Some(Some("Aaa New Album".into())),
+        album_artist: Some(Some("Aaa New Artist".into())),
+        genre: Some(Some("Aaa New Genre".into())),
+        composer: Some(Some("Aaa New Composer".into())),
         ..Default::default()
     };
     let r = ipod.edit_track(t.dbid, &to_new, RND).unwrap();
@@ -221,9 +221,9 @@ fn mover_a_album_nuevo_y_volver_deja_todo_igual() {
     let db1 = ipod.database().unwrap();
     assert_eq!((db1.albums.len(), db1.artists.len()), (db0.albums.len() + 1, db0.artists.len() + 1));
     let t1 = db1.tracks.iter().find(|x| x.dbid == t.dbid).unwrap();
-    assert_eq!(t1.album(), Some("Aaa Álbum Nuevo"));
+    assert_eq!(t1.album(), Some("Aaa New Album"));
 
-    // Volver a los datos originales: se reutilizan las entidades de antes y se quitan las nuevas.
+    // Back to the original data: the previous entities are reused and the new ones removed.
     let back = TrackEdit {
         artist: Some(orig.artist.clone()),
         album: Some(orig.album.clone()),
@@ -239,19 +239,19 @@ fn mover_a_album_nuevo_y_volver_deja_todo_igual() {
     let db2 = ipod.database().unwrap();
     assert_eq!((db2.albums.len(), db2.artists.len()), (db0.albums.len(), db0.artists.len()));
     assert_eq!(ipod.track_tags(t.dbid).unwrap(), orig);
-    // El orden relativo del resto de canciones se conserva.
+    // The relative order of the other tracks is preserved.
     let o2 = orders(ipod);
     for i in 1..o0.len() {
         for k in 0..4 {
             let get = |o: &(i64, i64, i64, i64, i64)| [o.1, o.2, o.3, o.4][k];
-            assert_eq!(get(&o0[i - 1]).cmp(&get(&o0[i])), get(&o2[i - 1]).cmp(&get(&o2[i])), "orden {k} alterado");
+            assert_eq!(get(&o0[i - 1]).cmp(&get(&o0[i])), get(&o2[i - 1]).cmp(&get(&o2[i])), "order {k} changed");
         }
     }
 }
 
 #[test]
-fn vaciar_un_album_lo_quita() {
-    let Some(f) = fixture("vaciar") else { return };
+fn emptying_an_album_removes_it() {
+    let Some(f) = fixture("empty") else { return };
     let ipod = &f.ipod;
     let db0 = ipod.database().unwrap();
     let Some(t) = db0
@@ -260,7 +260,7 @@ fn vaciar_un_album_lo_quita() {
         .find(|t| t.album().is_some() && db0.tracks.iter().filter(|o| o.album() == t.album()).count() == 1)
         .cloned()
     else {
-        return; // no hay álbumes de una sola canción
+        return; // no single-track albums
     };
     let n0 = counts(ipod);
     let other = db0.tracks.iter().find(|o| o.album().is_some() && o.album() != t.album()).unwrap();
@@ -282,17 +282,17 @@ fn vaciar_un_album_lo_quita() {
 }
 
 #[test]
-fn cambiar_y_quitar_portada() {
-    let Some(f) = fixture("portada") else { return };
+fn change_and_remove_artwork() {
+    let Some(f) = fixture("artwork") else { return };
     let ipod = &f.ipod;
     let art = |ipod: &Ipod| ArtworkDb::parse(&std::fs::read(ipod.artwork_dir().join("ArtworkDB")).unwrap()).unwrap();
     let n_images = art(ipod).images().len();
     let db = ipod.database().unwrap();
-    // Canción con portada compartida.
+    // A track with shared artwork.
     let all: Vec<(u64, u32)> = db.tracks.iter().map(|t| (t.dbid, mhit(ipod, t.dbid).header_u32(0x160).unwrap())).collect();
     let (dbid, old_img) = *all.iter().find(|(_, a)| *a != 0 && all.iter().filter(|x| x.1 == *a).count() > 1).unwrap();
 
-    // Nueva portada: la imagen 240x240 de otra carátula, en PNG (no coincide con ninguna).
+    // New artwork: the 240x240 image of another cover, as PNG (matches none of them).
     let a = art(ipod);
     let other_img = a.images().iter().map(|m| m.header_u32(0x10).unwrap()).find(|i| *i != old_img).unwrap();
     let (w, h, px) = a.read_image(&ipod.artwork_dir(), other_img, 1073).unwrap();
@@ -303,7 +303,7 @@ fn cambiar_y_quitar_portada() {
     let r = ipod.edit_track(dbid, &TrackEdit { artwork: Some(Some(png)), ..Default::default() }, RND).unwrap();
     let (new_img, reused) = r.artwork.unwrap();
     assert!(!reused);
-    assert_eq!(r.artwork_removed, None, "la antigua la siguen usando otras canciones");
+    assert_eq!(r.artwork_removed, None, "the old one is still used by other tracks");
     assert_eq!(art(ipod).images().len(), n_images + 1);
     assert_eq!(mhit(ipod, dbid).header_u32(0x160), Some(new_img));
     let (st, cache): (i64, i64) = lib(ipod)
@@ -312,7 +312,7 @@ fn cambiar_y_quitar_portada() {
     assert_eq!((st, cache), (1, new_img as i64));
     check(ipod);
 
-    // Quitar la portada: la imagen nueva ya no la usa nadie y se borra.
+    // Removing the artwork: nothing uses the new image any more, so it is deleted.
     let r = ipod.edit_track(dbid, &TrackEdit { artwork: Some(None), ..Default::default() }, RND).unwrap();
     assert_eq!(r.artwork_removed, Some(new_img));
     assert_eq!(art(ipod).images().len(), n_images);

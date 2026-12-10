@@ -1,4 +1,4 @@
-//! Revisar y reparar sobre una copia de la base real (testdata/, no incluida en git).
+//! Check and repair on a copy of the real database (testdata/, not included in git).
 
 use ipodkit::artwork::ArtworkDb;
 use ipodkit::check::{OrphanAction, Problem, RepairOptions};
@@ -52,16 +52,16 @@ fn kinds(v: &[Problem]) -> Vec<&'static str> {
     let mut k: Vec<&str> = v
         .iter()
         .map(|p| match p {
-            Problem::BadSignature { .. } => "firma",
-            Problem::OrphanAudio { .. } => "huérfano",
-            Problem::MissingAudio { .. } => "sin audio",
-            Problem::UnusedArtwork { .. } => "portada sin usar",
-            Problem::BrokenArtwork { .. } => "portada rota",
-            Problem::PlaylistDanglingTracks { .. } => "lista con huecos",
-            Problem::PlaylistHidden { .. } => "lista oculta",
-            Problem::AlbumCountWrong { .. } => "recuento",
-            Problem::TrackMismatch { .. } => "desajuste",
-            Problem::BrokenReference { .. } => "referencia rota",
+            Problem::BadSignature { .. } => "signature",
+            Problem::OrphanAudio { .. } => "orphan",
+            Problem::MissingAudio { .. } => "missing audio",
+            Problem::UnusedArtwork { .. } => "unused cover",
+            Problem::BrokenArtwork { .. } => "broken cover",
+            Problem::PlaylistDanglingTracks { .. } => "playlist with gaps",
+            Problem::PlaylistHidden { .. } => "hidden playlist",
+            Problem::AlbumCountWrong { .. } => "count",
+            Problem::TrackMismatch { .. } => "mismatch",
+            Problem::BrokenReference { .. } => "broken reference",
             Problem::SqliteCorrupt { .. } => "sqlite",
         })
         .collect();
@@ -74,12 +74,12 @@ fn images(ipod: &Ipod) -> usize {
 }
 
 #[test]
-fn la_base_de_itunes_solo_tiene_portadas_sobrantes() {
+fn itunes_database_only_has_leftover_covers() {
     let Some(f) = fixture("base") else { return };
     let p = f.ipod.check().unwrap();
-    assert_eq!(kinds(&p), ["portada sin usar"], "{p:#?}");
+    assert_eq!(kinds(&p), ["unused cover"], "{p:#?}");
     assert_eq!(p.len(), 9);
-    // Repararla las quita y deja la base limpia; el resto de portadas sigue legible.
+    // Repairing removes them and leaves the database clean; the remaining covers stay readable.
     let n = images(&f.ipod);
     let r = f.ipod.repair(&RepairOptions::default(), RND).unwrap();
     assert_eq!(r.fixed.len(), 9);
@@ -92,27 +92,27 @@ fn la_base_de_itunes_solo_tiene_portadas_sobrantes() {
 }
 
 #[test]
-fn detecta_y_repara_cada_problema() {
-    let Some(f) = fixture("todo") else { return };
+fn detects_and_repairs_every_problem() {
+    let Some(f) = fixture("all") else { return };
     let ipod = &f.ipod;
     let db = ipod.database().unwrap();
     let music = ipod.control_dir().join("Music");
 
-    // Huérfanos: uno adoptable (MP3 de verdad) y uno que no.
+    // Orphans: one adoptable (a real MP3) and one that is not.
     let adoptable = music.join("F00").join("ZZZZ.mp3");
     std::fs::copy(mp3(), &adoptable).unwrap();
-    let junk = music.join("F01").join("basura.bin");
-    std::fs::write(&junk, b"no soy audio").unwrap();
-    // Canción sin audio.
+    let junk = music.join("F01").join("junk.bin");
+    std::fs::write(&junk, b"not an audio").unwrap();
+    // Track without audio.
     let lost = db.tracks[7].clone();
     std::fs::remove_file(audio_path(ipod, lost.ipod_path().unwrap())).unwrap();
-    // Lista oculta y lista con una entrada de una canción que no existe.
-    let hidden = ipod.create_playlist("Oculta", RND).unwrap();
+    // Hidden playlist and a playlist with an entry for a track that does not exist.
+    let hidden = ipod.create_playlist("Hidden", RND).unwrap();
     Connection::open(ipod.itlp_dir().join("Dynamic.itdb"))
         .unwrap()
         .execute("DELETE FROM container_ui WHERE container_pid = ?", [hidden as i64])
         .unwrap();
-    let holey = ipod.create_playlist("Con huecos", RND).unwrap();
+    let holey = ipod.create_playlist("With gaps", RND).unwrap();
     ipod.add_to_playlist(holey, &[db.tracks[0].dbid, db.tracks[1].dbid], RND).unwrap();
     let lib = Connection::open(ipod.itlp_dir().join("Library.itdb")).unwrap();
     lib.execute(
@@ -120,10 +120,10 @@ fn detecta_y_repara_cada_problema() {
         [holey as i64],
     )
     .unwrap();
-    // Recuento de álbum mal.
+    // Wrong album count.
     lib.execute("UPDATE album SET item_count = 99 WHERE pid = (SELECT MIN(pid) FROM album)", []).unwrap();
     drop(lib);
-    // Portada rota (escribiendo iTunesCDB sin firmar: además, firma mala).
+    // Broken cover (writing iTunesCDB unsigned: so the signature is bad too).
     let broken = db.tracks.iter().find(|t| t.artwork_id != 0).unwrap().clone();
     let path = ipod.itunesdb_path().unwrap();
     let mut raw = DbFile::parse(&std::fs::read(&path).unwrap()).unwrap();
@@ -138,15 +138,15 @@ fn detecta_y_repara_cada_problema() {
     std::fs::write(&path, raw.to_file(None).unwrap()).unwrap();
 
     let p = ipod.check().unwrap();
-    for k in ["firma", "huérfano", "sin audio", "portada sin usar", "portada rota", "lista con huecos", "lista oculta", "recuento"] {
-        assert!(kinds(&p).contains(&k), "falta '{k}' en {:#?}", kinds(&p));
+    for k in ["signature", "orphan", "missing audio", "unused cover", "broken cover", "playlist with gaps", "hidden playlist", "count"] {
+        assert!(kinds(&p).contains(&k), "'{k}' missing from {:#?}", kinds(&p));
     }
-    assert!(!kinds(&p).contains(&"desajuste") && !kinds(&p).contains(&"sqlite"));
+    assert!(!kinds(&p).contains(&"mismatch") && !kinds(&p).contains(&"sqlite"));
     assert_eq!(p.iter().filter(|p| matches!(p, Problem::OrphanAudio { .. })).count(), 2);
 
-    // 1. Opciones por defecto: queda lo que necesita opciones.
+    // 1. Default options: what needs options is left.
     let r = ipod.repair(&RepairOptions::default(), RND).unwrap();
-    assert_eq!(kinds(&r.remaining), ["huérfano", "sin audio"], "{:#?}", r.remaining);
+    assert_eq!(kinds(&r.remaining), ["orphan", "missing audio"], "{:#?}", r.remaining);
     assert!(adoptable.exists() && junk.exists());
     let t = ipod.database().unwrap().tracks.into_iter().find(|t| t.dbid == broken.dbid).unwrap();
     assert_eq!(t.artwork_id, 0);
@@ -154,19 +154,19 @@ fn detecta_y_repara_cada_problema() {
     let v = ipod.verify_hashab().unwrap();
     assert!(v.cbk_ok && v.itunesdb_ok);
 
-    // 2. Adoptar huérfanos y quitar canciones sin audio: la basura no se puede adoptar.
+    // 2. Adopt orphans and remove tracks without audio: the junk cannot be adopted.
     let n = ipod.database().unwrap().tracks.len();
     let r = ipod.repair(&RepairOptions { orphans: OrphanAction::Adopt, remove_missing: true }, RND).unwrap();
     assert_eq!(r.adopted.len(), 1);
     assert_eq!(r.adopted[0].0, adoptable);
-    assert!(!adoptable.exists(), "el original adoptado se borra (se ha copiado con otro nombre)");
+    assert!(!adoptable.exists(), "the adopted original is deleted (it was copied under another name)");
     let db2 = ipod.database().unwrap();
     assert_eq!(db2.tracks.len(), n + 1 - 1);
     assert!(db2.tracks.iter().all(|t| t.dbid != lost.dbid));
     assert!(db2.tracks.iter().any(|t| t.id == r.adopted[0].1 && t.title() == Some("Sleep Away")));
     assert_eq!(r.remaining, vec![Problem::OrphanAudio { path: junk.clone(), size: 12 }]);
 
-    // 3. Borrar huérfanos: queda limpia.
+    // 3. Delete orphans: the database ends up clean.
     let r = ipod.repair(&RepairOptions { orphans: OrphanAction::Delete, remove_missing: false }, RND).unwrap();
     assert!(r.remaining.is_empty(), "{:#?}", r.remaining);
     assert!(!junk.exists());
@@ -176,9 +176,9 @@ fn detecta_y_repara_cada_problema() {
 }
 
 #[test]
-fn revisar_y_reparar_desde_c() {
+fn check_and_repair_from_c() {
     let Some(f) = fixture("c") else { return };
-    let orphan = f.ipod.control_dir().join("Music").join("F02").join("SUELTO.bin");
+    let orphan = f.ipod.control_dir().join("Music").join("F02").join("LOOSE.bin");
     std::fs::write(&orphan, b"x").unwrap();
     let expected = f.ipod.check().unwrap();
     unsafe {
@@ -204,7 +204,7 @@ fn revisar_y_reparar_desde_c() {
                     unused += 1;
                     assert!(p.fixable && !p.fixable_with_option && p.path.is_null());
                 }
-                k => panic!("problema inesperado {k}"),
+                k => panic!("unexpected problem {k}"),
             }
         }
         assert_eq!((orphans, unused), (1, 9));

@@ -1,4 +1,4 @@
-//! Listas inteligentes sobre una copia de la base real (testdata/).
+//! Smart playlists on a copy of the real database (testdata/).
 
 use ipodkit::smart::*;
 use ipodkit::{hashab, Ipod};
@@ -33,7 +33,7 @@ fn library(ipod: &Ipod) -> Connection {
     Connection::open(ipod.itlp_dir().join("Library.itdb")).unwrap()
 }
 
-/// Canciones de la lista en Library.itdb, en orden.
+/// Songs of the playlist in Library.itdb, in order.
 fn sql_members(ipod: &Ipod, id: u64) -> Vec<u64> {
     library(ipod)
         .prepare("SELECT item_pid FROM item_to_container WHERE container_pid = ? ORDER BY physical_order")
@@ -50,8 +50,8 @@ fn signed(ipod: &Ipod) {
 }
 
 #[test]
-fn mismo_formato_que_itunes() {
-    // "Música" del iPod: tipo de contenido & 0x1021b1 y no & 0x208004.
+fn same_format_as_itunes() {
+    // The iPod's "Música" playlist: media kind & 0x1021b1 and not & 0x208004.
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/nano6g/iPod_Control/iTunes/iTunes Library.itlp/Library.itdb");
     if !src.exists() {
         return;
@@ -67,13 +67,13 @@ fn mismo_formato_que_itunes() {
 }
 
 #[test]
-fn crear_leer_y_evaluar() {
-    let Some(f) = fixture("crear") else { return };
+fn create_read_and_evaluate() {
+    let Some(f) = fixture("create") else { return };
     let ipod = &f.ipod;
     let db = ipod.database().unwrap();
     let stats = ipod.stats().unwrap();
 
-    // Todas las reglas posibles se leen tal como se escribieron.
+    // Every possible rule reads back as written.
     let all_kinds = SmartRules {
         matching: Match::Any,
         rules: vec![
@@ -89,11 +89,11 @@ fn crear_leer_y_evaluar() {
         ],
         limit: Some(Limit { kind: LimitKind::Hours, value: 2, order: LimitOrder::LeastRecentlyAdded }),
     };
-    let id = ipod.create_smart_playlist("Todo tipo de reglas", &all_kinds, RND).unwrap();
+    let id = ipod.create_smart_playlist("All kinds of rules", &all_kinds, RND).unwrap();
     assert_eq!(ipod.smart_rules(id).unwrap(), all_kinds);
     signed(ipod);
 
-    // Artista contiene "a" y valoración ≥ 4 estrellas.
+    // Artist contains "a" and rating >= 4 stars.
     let rules = SmartRules {
         matching: Match::All,
         rules: vec![
@@ -110,8 +110,8 @@ fn crear_leer_y_evaluar() {
         .collect();
     assert!(!expected.is_empty());
     assert_eq!(ipod.preview_smart(&rules).unwrap(), expected);
-    let id = ipod.create_smart_playlist("Buenas con A", &rules, RND).unwrap();
-    let p = ipod.find_playlist("Buenas con A").unwrap();
+    let id = ipod.create_smart_playlist("Good with A", &rules, RND).unwrap();
+    let p = ipod.find_playlist("Good with A").unwrap();
     assert!(p.is_smart && p.id == id);
     assert_eq!(p.tracks, expected);
     assert_eq!(sql_members(ipod, id), expected);
@@ -122,24 +122,24 @@ fn crear_leer_y_evaluar() {
     assert_eq!(ui, 1);
     signed(ipod);
 
-    // Sus canciones no se tocan a mano; sí se puede renombrar y borrar.
+    // Its songs cannot be edited by hand; it can be renamed and deleted.
     assert!(ipod.add_to_playlist(id, &[db.tracks[0].dbid], RND).is_err());
-    ipod.rename_playlist(id, "Favoritas con A", RND).unwrap();
-    assert_eq!(ipod.find_playlist("Favoritas con A").unwrap().tracks, expected);
+    ipod.rename_playlist(id, "Favorites with A", RND).unwrap();
+    assert_eq!(ipod.find_playlist("Favorites with A").unwrap().tracks, expected);
     ipod.delete_playlist(id, RND).unwrap();
-    assert!(ipod.find_playlist("Favoritas con A").is_err());
+    assert!(ipod.find_playlist("Favorites with A").is_err());
     assert!(sql_members(ipod, id).is_empty());
     signed(ipod);
 }
 
 #[test]
-fn limites_y_fechas() {
-    let Some(f) = fixture("limites") else { return };
+fn limits_and_dates() {
+    let Some(f) = fixture("limits") else { return };
     let ipod = &f.ipod;
     let db = ipod.database().unwrap();
     let stats = ipod.stats().unwrap();
 
-    // Las 5 más escuchadas.
+    // The 5 most played.
     let top = SmartRules {
         limit: Some(Limit { kind: LimitKind::Songs, value: 5, order: LimitOrder::MostPlayed }),
         ..Default::default()
@@ -152,7 +152,7 @@ fn limites_y_fechas() {
     got_plays.sort_unstable_by(|a, b| b.cmp(a));
     assert_eq!(got_plays, plays[..5]);
 
-    // 30 minutos al azar: no se pasa y no sobra ninguna que quepa.
+    // 30 random minutes: never over, and no song that would fit is left out.
     let half_hour = SmartRules {
         limit: Some(Limit { kind: LimitKind::Minutes, value: 30, order: LimitOrder::Random }),
         ..Default::default()
@@ -163,7 +163,7 @@ fn limites_y_fechas() {
     assert!(total <= 30 * 60_000 && total > 20 * 60_000, "{total}");
     assert_eq!(got.iter().collect::<HashSet<_>>().len(), got.len());
 
-    // Fechas: lo escuchado en el último mes y lo no escuchado nunca.
+    // Dates: played in the last month, and never played.
     let recent = SmartRules {
         rules: vec![Rule::InTheLast { field: DateField::LastPlayed, amount: 1, unit: TimeUnit::Months, negate: false }],
         ..Default::default()
@@ -180,88 +180,88 @@ fn limites_y_fechas() {
     };
     assert_eq!(ipod.preview_smart(&not_recent).unwrap().len(), db.tracks.len() - n_recent);
 
-    // Reglas no válidas.
+    // Invalid rules.
     let bad = SmartRules { rules: vec![Rule::Text { field: TextField::Title, op: TextOp::Is, value: String::new() }], ..Default::default() };
     assert!(ipod.preview_smart(&bad).is_err());
 }
 
 #[test]
-fn se_actualiza_al_refrescar() {
-    let Some(f) = fixture("refrescar") else { return };
+fn updates_on_refresh() {
+    let Some(f) = fixture("refresh") else { return };
     let ipod = &f.ipod;
     let five = SmartRules { rules: vec![Rule::Number { field: NumField::Rating, op: NumOp::Is, value: 100 }], ..Default::default() };
-    let id = ipod.create_smart_playlist("Cinco estrellas", &five, RND).unwrap();
-    let before = ipod.find_playlist("Cinco estrellas").unwrap().tracks;
-    // En otra lista inteligente: "está en Cinco estrellas".
+    let id = ipod.create_smart_playlist("Five stars", &five, RND).unwrap();
+    let before = ipod.find_playlist("Five stars").unwrap().tracks;
+    // In another smart playlist: "in-playlist Five stars".
     let nested = SmartRules { rules: vec![Rule::Playlist { id, negate: false }], ..Default::default() };
-    let nested_id = ipod.create_smart_playlist("Copia", &nested, RND).unwrap();
-    assert_eq!(ipod.find_playlist("Copia").unwrap().tracks, before);
+    let nested_id = ipod.create_smart_playlist("Copy", &nested, RND).unwrap();
+    assert_eq!(ipod.find_playlist("Copy").unwrap().tracks, before);
 
     let t = ipod.database().unwrap().tracks.into_iter().find(|t| !before.contains(&t.dbid)).unwrap();
     ipod.set_rating(t.dbid, 100, RND).unwrap();
-    assert_eq!(ipod.find_playlist("Cinco estrellas").unwrap().tracks, before, "no cambia sola");
+    assert_eq!(ipod.find_playlist("Five stars").unwrap().tracks, before, "does not change by itself");
     let r = ipod.refresh_smart_playlists(RND).unwrap();
     assert_eq!(r, vec![(id, before.len() + 1), (nested_id, before.len() + 1)]);
-    let after = ipod.find_playlist("Cinco estrellas").unwrap().tracks;
+    let after = ipod.find_playlist("Five stars").unwrap().tracks;
     assert!(after.contains(&t.dbid));
     assert_eq!(sql_members(ipod, id), after);
-    assert_eq!(ipod.find_playlist("Copia").unwrap().tracks, after);
+    assert_eq!(ipod.find_playlist("Copy").unwrap().tracks, after);
 
-    // Cambiar las reglas recalcula esa lista.
+    // Changing the rules recomputes that playlist.
     let four = SmartRules { rules: vec![Rule::Number { field: NumField::Rating, op: NumOp::Is, value: 80 }], ..Default::default() };
     let n = ipod.set_smart_rules(id, &four, RND).unwrap();
     assert_eq!(ipod.smart_rules(id).unwrap(), four);
-    assert_eq!(ipod.find_playlist("Cinco estrellas").unwrap().tracks.len(), n);
-    assert!(ipod.set_smart_rules(ipod.create_playlist("Normal", RND).unwrap(), &four, RND).is_err());
+    assert_eq!(ipod.find_playlist("Five stars").unwrap().tracks.len(), n);
+    assert!(ipod.set_smart_rules(ipod.create_playlist("Regular", RND).unwrap(), &four, RND).is_err());
     signed(ipod);
 }
 
 #[test]
-fn reglas_como_texto() {
+fn rules_as_text() {
     let lists = |q: &str| -> ipodkit::Result<u64> {
         match q {
-            "Favoritas" => Ok(42),
+            "Favorites" => Ok(42),
             _ => Err(ipodkit::Error::NotFound(q.into())),
         }
     };
-    let names = |id: u64| if id == 42 { "Favoritas".to_string() } else { id.to_string() };
+    let names = |id: u64| if id == 42 { "Favorites".to_string() } else { id.to_string() };
     for (text, rule) in [
-        ("artista contiene Nobuo Uematsu", Rule::Text { field: TextField::Artist, op: TextOp::Contains, value: "Nobuo Uematsu".into() }),
-        ("Género NO-ES \"Pop\"", Rule::Text { field: TextField::Genre, op: TextOp::IsNot, value: "Pop".into() }),
-        ("estrellas >= 4", Rule::Number { field: NumField::Rating, op: NumOp::NotLessThan, value: 80 }),
-        ("valoracion = 50", Rule::Number { field: NumField::Rating, op: NumOp::Is, value: 50 }),
-        ("año entre 1990 y 1999", Rule::NumberRange { field: NumField::Year, from: 1990, to: 1999, negate: false }),
-        ("duracion > 300", Rule::Number { field: NumField::Duration, op: NumOp::GreaterThan, value: 300_000 }),
-        ("tamano < 10", Rule::Number { field: NumField::Size, op: NumOp::LessThan, value: 10 << 20 }),
-        ("añadida en-los-ultimos 30 dias", Rule::InTheLast { field: DateField::Added, amount: 30, unit: TimeUnit::Days, negate: false }),
-        ("escuchada no-en-los-ultimos 2 meses", Rule::InTheLast { field: DateField::LastPlayed, amount: 2, unit: TimeUnit::Months, negate: true }),
-        ("no-recopilatorio", Rule::Compilation(false)),
-        ("tipo es audiolibro,podcast", Rule::MediaKind { kinds: 12, negate: false }),
-        ("en-lista Favoritas", Rule::Playlist { id: 42, negate: false }),
+        ("artist contains Nobuo Uematsu", Rule::Text { field: TextField::Artist, op: TextOp::Contains, value: "Nobuo Uematsu".into() }),
+        ("Genre IS-NOT \"Pop\"", Rule::Text { field: TextField::Genre, op: TextOp::IsNot, value: "Pop".into() }),
+        ("stars >= 4", Rule::Number { field: NumField::Rating, op: NumOp::NotLessThan, value: 80 }),
+        ("rating = 50", Rule::Number { field: NumField::Rating, op: NumOp::Is, value: 50 }),
+        ("Year between 1990 AND 1999", Rule::NumberRange { field: NumField::Year, from: 1990, to: 1999, negate: false }),
+        ("duration > 300", Rule::Number { field: NumField::Duration, op: NumOp::GreaterThan, value: 300_000 }),
+        ("size < 10", Rule::Number { field: NumField::Size, op: NumOp::LessThan, value: 10 << 20 }),
+        ("added in-the-last 30 days", Rule::InTheLast { field: DateField::Added, amount: 30, unit: TimeUnit::Days, negate: false }),
+        ("last-played not-in-the-last 2 months", Rule::InTheLast { field: DateField::LastPlayed, amount: 2, unit: TimeUnit::Months, negate: true }),
+        ("not-compilation", Rule::Compilation(false)),
+        ("kind is audiobook,podcast", Rule::MediaKind { kinds: 12, negate: false }),
+        ("in-playlist Favorites", Rule::Playlist { id: 42, negate: false }),
     ] {
         let r = Rule::parse(text, &lists).unwrap_or_else(|e| panic!("{text}: {e}"));
         assert_eq!(r, rule, "{text}");
-        // Lo que se muestra se vuelve a leer igual.
+        // What is shown reads back the same.
         let shown = r.describe(&names);
         assert_eq!(Rule::parse(&shown, &lists).unwrap(), rule, "{shown}");
     }
-    // Fechas: se leen y se muestran en hora local.
-    let r = Rule::parse("anadida antes 2015-07-30", &lists).unwrap();
-    assert_eq!(r.describe(&names), "anadida antes 2015-07-30");
-    let r = Rule::parse("escuchada entre 2015-01-01 y 2015-12-31", &lists).unwrap();
-    assert_eq!(r.describe(&names), "escuchada entre 2015-01-01 y 2015-12-31");
-    for wrong in ["", "artista", "artista parece X", "estrellas >= muchas", "anio entre 1990 1999", "color es rojo", "en-lista Otra", "anadida antes 2015-13-01"] {
+    // Dates are read and shown in local time.
+    let r = Rule::parse("added before 2015-07-30", &lists).unwrap();
+    assert_eq!(r.describe(&names), "added before 2015-07-30");
+    let r = Rule::parse("last-played between 2015-01-01 and 2015-12-31", &lists).unwrap();
+    assert_eq!(r.describe(&names), "last-played between 2015-01-01 and 2015-12-31");
+    for wrong in ["", "artist", "artist looks-like X", "stars >= many", "year between 1990 1999", "color is red", "in-playlist Other", "added before 2015-13-01"] {
         assert!(Rule::parse(wrong, &lists).is_err(), "{wrong}");
     }
-    let l = Limit::parse("25 canciones más-escuchadas").unwrap();
+    let l = Limit::parse("25 Songs Most-Played").unwrap();
     assert_eq!(l, Limit { kind: LimitKind::Songs, value: 25, order: LimitOrder::MostPlayed });
     assert_eq!(Limit::parse(&l.describe()).unwrap(), l);
-    assert_eq!(Limit::parse("2 horas").unwrap().order, LimitOrder::Random);
-    assert!(Limit::parse("2 litros").is_err());
+    assert_eq!(Limit::parse("2 hours").unwrap().order, LimitOrder::Random);
+    assert!(Limit::parse("2 liters").is_err());
 }
 
 #[test]
-fn desde_c() {
+fn from_c() {
     use ipodkit::ffi::*;
     use std::ffi::{CStr, CString};
     use std::ptr;
@@ -270,18 +270,18 @@ fn desde_c() {
         let mut h = ptr::null_mut();
         let root = CString::new(f.dir.to_str().unwrap()).unwrap();
         assert_eq!(ipodkit_open(root.as_ptr(), &mut h), IPODKIT_OK);
-        let texts = [CString::new("estrellas >= 4").unwrap(), CString::new("anio > 2000").unwrap()];
+        let texts = [CString::new("stars >= 4").unwrap(), CString::new("year > 2000").unwrap()];
         let rules: Vec<*const std::ffi::c_char> = texts.iter().map(|c| c.as_ptr()).collect();
-        let name = CString::new("Buenas y nuevas").unwrap();
-        let limit = CString::new("10 canciones mejor-valoradas").unwrap();
+        let name = CString::new("Good and new").unwrap();
+        let limit = CString::new("10 songs highest-rated").unwrap();
         let mut id = 0u64;
         assert_eq!(ipodkit_smart_create(h, name.as_ptr(), rules.as_ptr(), 2, false, limit.as_ptr(), &mut id), IPODKIT_OK);
         let mut s = ptr::null_mut();
         assert_eq!(ipodkit_smart_describe(h, id, &mut s), IPODKIT_OK);
         let text = CStr::from_ptr(s).to_str().unwrap().to_owned();
         ipodkit_string_free(s);
-        assert_eq!(text, "cumplen todas:\n  estrellas >= 4\n  anio > 2000\nlímite: 10 canciones mejor-valoradas\n");
-        let bad = CString::new("estrellas parece 4").unwrap();
+        assert_eq!(text, "match all:\n  stars >= 4\n  year > 2000\nlimit: 10 songs highest-rated\n");
+        let bad = CString::new("stars looks-like 4").unwrap();
         let bad_rules = [bad.as_ptr()];
         let mut n = 0usize;
         assert_eq!(ipodkit_smart_set_rules(h, id, bad_rules.as_ptr(), 1, false, ptr::null(), &mut n), IPODKIT_ERR_FORMAT);

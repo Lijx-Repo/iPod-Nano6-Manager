@@ -1,8 +1,8 @@
-//! Borrar canciones de un iPod nano 6G (iTunesCDB + bases SQLite + portada + audio).
+//! Removing tracks from an iPod nano 6G (iTunesCDB + SQLite databases + artwork + audio).
 //!
-//! Además de la canción se quitan, si se quedan sin uso: su álbum (mhia / album),
-//! su artista de álbum (mhii / artist), su artista de pista, compositor y género,
-//! y su imagen de portada (compactando los .ithmb).
+//! Besides the track itself, these are removed once nothing else uses them: its album
+//! (mhia / album), its album artist (mhii / artist), its track artist, composer and genre,
+//! and its artwork image (compacting the .ithmb files).
 
 use crate::add::{child_text, dataset_list, hu32, hu64, set_u64};
 use crate::artwork::ArtworkDb;
@@ -16,18 +16,18 @@ pub struct RemovedTrack {
     pub id: u32,
     pub pid: i64,
     pub title: Option<String>,
-    /// Ruta del audio borrado, relativa a `iPod_Control/Music` (p. ej. `F01/ABCD.mp3`).
+    /// Path of the deleted audio, relative to `iPod_Control/Music` (e.g. `F01/ABCD.mp3`).
     pub location: Option<String>,
     pub album_removed: bool,
     pub artist_removed: bool,
-    /// Imagen de portada quitada (porque ninguna otra canción la usaba).
+    /// Artwork image removed (because no other track used it).
     pub artwork_removed: Option<u32>,
 }
 
 const MUSIC_PREFIX: &str = ":iPod_Control:Music:";
 
 impl Ipod {
-    /// Busca canciones por id (número exacto) o por título (contiene, sin distinguir mayúsculas).
+    /// Finds tracks by id (exact number) or by title (substring, case-insensitive).
     pub fn find_tracks(&self, query: &str) -> Result<Vec<Track>> {
         let db = self.database()?;
         if let Ok(id) = query.trim().parse::<u32>() {
@@ -41,25 +41,25 @@ impl Ipod {
             .collect())
     }
 
-    /// Borra la canción con este `dbid` (= `item.pid`).
+    /// Removes the track with this `dbid` (= `item.pid`).
     pub fn remove_track(&self, dbid: u64, rnd: &[u8; 23]) -> Result<RemovedTrack> {
         let uuid = self.hashab_uuid()?;
         let db_path = self.itunesdb_path()?;
         let mut db = DbFile::parse(&std::fs::read(&db_path)?)?;
 
         // --- mhit ---
-        let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no hay lista de canciones".into()))?;
+        let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no track list".into()))?;
         let pos = tracks
             .iter()
             .position(|t| hu64(t, 0x70) == dbid)
-            .ok_or_else(|| Error::NotFound(format!("canción con dbid {dbid:#x}")))?;
+            .ok_or_else(|| Error::NotFound(format!("track with dbid {dbid:#x}")))?;
         let mhit = tracks.remove(pos);
         let id = hu32(&mhit, 0x10);
         let (album_id, artist_id, art_id) = (hu32(&mhit, 0x120), hu32(&mhit, 0x1E0), hu32(&mhit, 0x160));
         let ipod_path = child_text(&mhit, 2);
         let location = match ipod_path.as_deref() {
             Some(p) if p.starts_with(MUSIC_PREFIX) && !p.contains("..") => Some(p[MUSIC_PREFIX.len()..].replace(':', "/")),
-            Some(p) => return fmt_err(format!("ruta de audio inesperada, no se borra nada: {p}")),
+            Some(p) => return fmt_err(format!("unexpected audio path, nothing removed: {p}")),
             None => None,
         };
         let remaining: Vec<(u32, u32, u32, u64)> =
@@ -72,7 +72,7 @@ impl Ipod {
             ..Default::default()
         };
 
-        // --- elementos de listas (mhip) que apuntan a la canción ---
+        // --- playlist items (mhip) pointing to the track ---
         for kind in [2, 3, 5] {
             if let Some(lists) = dataset_list(&mut db, kind) {
                 for pl in lists.iter_mut() {
@@ -83,10 +83,10 @@ impl Ipod {
             }
         }
 
-        // --- álbum y artista de álbum sin uso ---
+        // --- unused album and album artist ---
         (out.album_removed, out.artist_removed) = drop_unused_album_artist(&mut db, album_id, artist_id, dbid);
 
-        // --- portada ---
+        // --- artwork ---
         let artdb_path = self.artwork_dir().join("ArtworkDB");
         let mut art: Option<ArtworkDb> = None;
         if art_id != 0 && artdb_path.exists() {
@@ -98,7 +98,7 @@ impl Ipod {
             art = Some(a);
         }
 
-        // --- SQLite, ArtworkDB, iTunesCDB y firmas ---
+        // --- SQLite, ArtworkDB, iTunesCDB and signatures ---
         self.remove_track_sqlite(dbid as i64)?;
         if let Some(a) = &art {
             std::fs::write(&artdb_path, a.to_bytes())?;
@@ -108,7 +108,7 @@ impl Ipod {
         let loc = std::fs::read(itlp.join("Locations.itdb"))?;
         std::fs::write(itlp.join("Locations.itdb.cbk"), cbk::build_hashab(&loc, &uuid, rnd))?;
 
-        // --- audio (lo último: si algo falla antes, el archivo sigue ahí) ---
+        // --- audio (last: if anything fails earlier, the file is still there) ---
         if let Some(rel) = &location {
             self.delete_audio(&self.music_dir().join(rel))?;
         }
@@ -135,7 +135,7 @@ impl Ipod {
             )
             .optional()?;
         let Some((album, artist, track_artist, composer, genre)) = row else {
-            return fmt_err(format!("la canción {pid} no está en Library.itdb"));
+            return fmt_err(format!("track {pid} is not in Library.itdb"));
         };
         tx.execute("DELETE FROM item WHERE pid = ?", [pid])?;
         for t in ["avformat_info", "item_to_container", "store_info", "podcast_info", "video_info", "video_characteristics", "container_seed"] {
@@ -163,9 +163,9 @@ impl Ipod {
     }
 }
 
-/// Quita de iTunesCDB el álbum (mhia) y el artista de álbum (mhii) si ya ninguna canción los
-/// usa. Si el álbum sigue en uso y su canción de portada (mhia 0x20) era `gone_dbid`, pasa a
-/// otra canción del álbum. Devuelve (álbum quitado, artista quitado).
+/// Removes the album (mhia) and album artist (mhii) from iTunesCDB if no track uses them
+/// any more. If the album is still in use and its artwork track (mhia 0x20) was `gone_dbid`,
+/// it moves to another track of the album. Returns (album removed, artist removed).
 pub(crate) fn drop_unused_album_artist(db: &mut DbFile, album_id: u32, artist_id: u32, gone_dbid: u64) -> (bool, bool) {
     let tracks: Vec<(u32, u32, u64)> = db
         .datasets
@@ -202,9 +202,9 @@ pub(crate) fn drop_unused_album_artist(db: &mut DbFile, album_id: u32, artist_id
     (album_removed, artist_removed)
 }
 
-/// Suelta la imagen `art_id` de la canción `dbid`: si ninguna otra la usa (`users` vacío) se
-/// quita y se compactan los .ithmb; si sigue en uso y `dbid` era su canción de referencia,
-/// pasa a otra. Devuelve true si se ha quitado. No guarda ArtworkDB.
+/// Releases image `art_id` from track `dbid`: if no other track uses it (`users` empty) it is
+/// removed and the .ithmb files are compacted; if still in use and `dbid` was its reference
+/// track, it moves to another one. Returns true if it was removed. Does not save ArtworkDB.
 pub(crate) fn release_artwork(art: &mut ArtworkDb, artwork_dir: &std::path::Path, art_id: u32, dbid: u64, users: &[u64]) -> Result<bool> {
     let users: Vec<u64> = users.iter().copied().filter(|&u| u != dbid).collect();
     if users.is_empty() {
@@ -218,7 +218,7 @@ pub(crate) fn release_artwork(art: &mut ArtworkDb, artwork_dir: &std::path::Path
     Ok(false)
 }
 
-/// Referencias de una canción a las entidades de Library.itdb (0 = ninguna).
+/// A track's references to Library.itdb entities (0 = none).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Refs {
     pub album: i64,
@@ -228,9 +228,10 @@ pub(crate) struct Refs {
     pub genre: i64,
 }
 
-/// Tras quitar o cambiar las referencias de la canción `gone_pid`: borra de Library.itdb las
-/// entidades de `old` que ya no usa ninguna canción (cerrando el hueco de genre_order) y
-/// recuenta el álbum; si su canción de portada era `gone_pid` y ya no está en él, pasa a otra.
+/// After removing or changing the references of track `gone_pid`: deletes from Library.itdb
+/// the entities in `old` that no track uses any more (closing the genre_order gap) and
+/// recounts the album; if its artwork track was `gone_pid` and is no longer in it, it moves
+/// to another one.
 pub(crate) fn cleanup_entities(tx: &Connection, old: &Refs, gone_pid: i64) -> Result<()> {
     let count = |col: &str, v: i64| -> rusqlite::Result<i64> {
         tx.query_row(&format!("SELECT COUNT(*) FROM item WHERE {col} = ?"), [v], |r| r.get(0))
@@ -259,7 +260,7 @@ pub(crate) fn cleanup_entities(tx: &Connection, old: &Refs, gone_pid: i64) -> Re
         tx.execute("DELETE FROM composer WHERE pid = ?", [old.composer])?;
     }
     if old.genre != 0 && count("genre_id", old.genre)? == 0 {
-        // genre_map.genre_order es una posición correlativa: se cierra el hueco.
+        // genre_map.genre_order is a consecutive position: close the gap.
         let g: i64 = tx.query_row("SELECT genre_order FROM genre_map WHERE id = ?", [old.genre], |r| r.get(0))?;
         tx.execute("DELETE FROM genre_map WHERE id = ?", [old.genre])?;
         tx.execute("UPDATE genre_map SET genre_order = genre_order - 1 WHERE genre_order > ?", [g])?;

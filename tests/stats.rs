@@ -1,4 +1,4 @@
-//! Valoraciones, reproducciones y fechas sobre una copia de la base real (testdata/).
+//! Ratings, play counts and dates on a copy of the real database (testdata/).
 
 use ipodkit::audio::TrackInfo;
 use ipodkit::ffi::*;
@@ -42,14 +42,14 @@ fn signed(ipod: &Ipod) {
 }
 
 #[test]
-fn lee_lo_que_lleva_el_ipod_y_fechas_en_utc() {
-    let Some(f) = fixture("leer") else { return };
+fn reads_what_the_ipod_holds_and_dates_in_utc() {
+    let Some(f) = fixture("read") else { return };
     let ipod = &f.ipod;
     let stats = ipod.stats().unwrap();
     let db = ipod.database().unwrap();
     assert_eq!(stats.len(), db.tracks.len());
     let c = dynamic(ipod);
-    let (mut fechas, mut con_valoracion) = (0, 0);
+    let (mut dates, mut rated) = (0, 0);
     for t in &db.tracks {
         let s = stats[&t.dbid];
         assert_eq!(s, ipod.track_stats(t.dbid).unwrap());
@@ -59,24 +59,24 @@ fn lee_lo_que_lleva_el_ipod_y_fechas_en_utc() {
             })
             .unwrap();
         assert_eq!((s.play_count as i64, s.rating as i64), (plays, rating));
-        // iTunesCDB (hora local) y Dynamic.itdb (UTC) dan la misma última reproducción.
+        // iTunesCDB (local time) and Dynamic.itdb (UTC) give the same last-played time.
         if let (Some(cdb), Some(sql)) = (mac_to_unix(t.last_played), s.last_played) {
             assert_eq!(cdb, sql, "{:?}", t.title());
             assert_eq!(sql, date + 978_307_200);
-            fechas += 1;
+            dates += 1;
         }
-        con_valoracion += (s.rating > 0) as usize;
+        rated += (s.rating > 0) as usize;
     }
-    assert!(fechas > 50 && con_valoracion > 30, "{fechas} {con_valoracion}");
+    assert!(dates > 50 && rated > 30, "{dates} {rated}");
 }
 
 #[test]
-fn valorar_fijar_reproducciones_y_recoger_las_nuevas() {
-    let Some(f) = fixture("escribir") else { return };
+fn rate_set_play_counts_and_collect_new_ones() {
+    let Some(f) = fixture("write") else { return };
     let ipod = &f.ipod;
     let t = ipod.database().unwrap().tracks.into_iter().find(|t| t.play_count > 0).unwrap();
 
-    // Valoración.
+    // Rating.
     assert!(ipod.set_rating(t.dbid, 50, RND).is_err());
     assert!(ipod.set_rating(t.dbid, 120, RND).is_err());
     assert!(matches!(ipod.set_rating(1, 80, RND), Err(ipodkit::Error::NotFound(_))));
@@ -86,7 +86,7 @@ fn valorar_fijar_reproducciones_y_recoger_las_nuevas() {
     assert_eq!(cdb.rating, 80);
     signed(ipod);
 
-    // Reproducciones fijadas: pasan a ser la referencia.
+    // Play counts set explicitly: they become the baseline.
     ipod.set_play_counts(t.dbid, 5, 2, RND).unwrap();
     let s = ipod.track_stats(t.dbid).unwrap();
     assert_eq!((s.play_count, s.skip_count, s.new_plays, s.new_skips, s.rating), (5, 2, 0, 0, 80));
@@ -94,7 +94,7 @@ fn valorar_fijar_reproducciones_y_recoger_las_nuevas() {
     assert_eq!(cdb.play_count, 5);
     signed(ipod);
 
-    // El iPod reproduce 3 veces y salta 1: aparecen como nuevas hasta recogerlas.
+    // The iPod plays 3 times and skips once: they show up as new until collected.
     dynamic(ipod)
         .execute(
             "UPDATE item_stats SET play_count_user = play_count_user + 3, skip_count_user = skip_count_user + 1 WHERE item_pid = ?",
@@ -108,7 +108,7 @@ fn valorar_fijar_reproducciones_y_recoger_las_nuevas() {
     assert_eq!(ipod.track_stats(t.dbid).unwrap().play_count, 8);
     assert_eq!(ipod.mark_stats_synced().unwrap(), 0);
 
-    // Reiniciar: sin fecha de última reproducción.
+    // Reset: no last-played date.
     ipod.set_play_counts(t.dbid, 0, 0, RND).unwrap();
     let s = ipod.track_stats(t.dbid).unwrap();
     assert_eq!((s.play_count, s.skip_count, s.last_played, s.last_skipped), (0, 0, None, None));
@@ -120,8 +120,8 @@ fn valorar_fijar_reproducciones_y_recoger_las_nuevas() {
 }
 
 #[test]
-fn las_canciones_nuevas_llevan_la_hora_bien() {
-    let Some(f) = fixture("alta") else { return };
+fn new_tracks_get_the_right_time() {
+    let Some(f) = fixture("add") else { return };
     let mp3 = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/audio/sleep_away.mp3");
     if !mp3.exists() {
         return;
@@ -130,13 +130,13 @@ fn las_canciones_nuevas_llevan_la_hora_bien() {
     let a = f.ipod.add_track(&mp3, &TrackInfo::from_file(&mp3).unwrap(), RND).unwrap();
     let t = f.ipod.database().unwrap().tracks.into_iter().find(|t| t.dbid == a.pid as u64).unwrap();
     let added = mac_to_unix(t.time_added).unwrap();
-    assert!((added - now).abs() < 60, "alta {added}, ahora {now}");
+    assert!((added - now).abs() < 60, "added {added}, now {now}");
     let s = f.ipod.track_stats(t.dbid).unwrap();
     assert_eq!((s.play_count, s.rating, s.last_played), (0, 0, None));
 }
 
 #[test]
-fn desde_c() {
+fn from_c() {
     let Some(f) = fixture("c") else { return };
     let stats = f.ipod.stats().unwrap();
     unsafe {

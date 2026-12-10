@@ -1,16 +1,16 @@
-//! Árbol de bloques de iTunesDB que conserva todos los bytes.
+//! iTunesDB chunk tree that preserves every byte.
 //!
-//! Cada bloque guarda su cabecera completa sin interpretar. Al serializar sólo se
-//! recalculan los tamaños (offset 8) y los contadores de hijos; el resto de campos,
-//! incluidos los que aún no entendemos, se escriben tal cual. Así, leer y volver a
-//! escribir una base sin cambios produce exactamente los mismos bytes.
+//! Each chunk keeps its full header uninterpreted. When serializing, only the
+//! sizes (offset 8) and child counters are recomputed; every other field,
+//! including the ones we do not understand yet, is written as is. So reading and
+//! rewriting an unchanged database produces exactly the same bytes.
 //!
-//! Tipos de bloque:
-//! - **Contenedor** (`mhbd`, `mhsd`, `mhit`, `mhyp`, `mhip`, `mhia`, `mhii`): cabecera,
-//!   hijos y tamaño total en el offset 8.
-//! - **Lista** (`mhlt`, `mhlp`, `mhla`, `mhli`): sólo cabecera; el offset 8 es el número
-//!   de elementos, que van justo después, dentro del `mhsd` padre.
-//! - **Hoja** (`mhod` y desconocidos): cabecera + datos.
+//! Chunk kinds:
+//! - **Container** (`mhbd`, `mhsd`, `mhit`, `mhyp`, `mhip`, `mhia`, `mhii`): header,
+//!   children and total size at offset 8.
+//! - **List** (`mhlt`, `mhlp`, `mhla`, `mhli`): header only; offset 8 is the number
+//!   of items, which follow right after it, inside the parent `mhsd`.
+//! - **Leaf** (`mhod` and unknown ones): header + data.
 
 use crate::bytes::{tag_str, Reader};
 use crate::{fmt_err, Result};
@@ -18,22 +18,22 @@ use crate::{fmt_err, Result};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chunk {
     pub tag: [u8; 4],
-    /// Cabecera completa (incluye la etiqueta y los campos de tamaño).
+    /// Full header (including the tag and the size fields).
     pub header: Vec<u8>,
     pub body: Body,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
-    /// Datos tras la cabecera (mhod, bloques desconocidos).
+    /// Data after the header (mhod, unknown chunks).
     Leaf(Vec<u8>),
-    /// Bloques hijos (contenedores).
+    /// Child chunks (containers).
     Children(Vec<Chunk>),
-    /// Lista: sus elementos (se escriben a continuación de la cabecera de la lista).
+    /// List: its items (written right after the list header).
     List(Vec<Chunk>),
 }
 
-// También sirve para ArtworkDB (mhfd → mhsd → mhli/mhla/mhlf → mhii/mhif).
+// Also works for ArtworkDB (mhfd → mhsd → mhli/mhla/mhlf → mhii/mhif).
 const LISTS: [&[u8; 4]; 5] = [b"mhlt", b"mhlp", b"mhla", b"mhli", b"mhlf"];
 const CONTAINERS: [&[u8; 4]; 9] = [b"mhbd", b"mhfd", b"mhsd", b"mhit", b"mhyp", b"mhip", b"mhia", b"mhii", b"mhif"];
 
@@ -73,14 +73,14 @@ impl Chunk {
         }
     }
 
-    /// Lee un bloque en `off`. Devuelve el bloque y cuántos bytes ocupa.
-    /// Para una lista, los bytes incluyen sus elementos.
+    /// Reads a chunk at `off`. Returns the chunk and how many bytes it takes.
+    /// For a list, the bytes include its items.
     pub fn parse(buf: &[u8], off: usize) -> Result<(Chunk, usize)> {
         let r = Reader::new(buf);
         let tag = r.tag(off)?;
         let header_len = r.u32(off + 4)? as usize;
         if header_len < 12 {
-            return fmt_err(format!("bloque '{}' en {off:#x} con cabecera de {header_len} bytes", tag_str(&tag)));
+            return fmt_err(format!("chunk '{}' at {off:#x} has a {header_len}-byte header", tag_str(&tag)));
         }
         let header = r.slice(off, header_len)?.to_vec();
 
@@ -98,22 +98,22 @@ impl Chunk {
 
         let total = r.u32(off + 8)? as usize;
         if total < header_len {
-            return fmt_err(format!("bloque '{}' en {off:#x}: tamaño {total} < cabecera {header_len}", tag_str(&tag)));
+            return fmt_err(format!("chunk '{}' at {off:#x}: size {total} < header {header_len}", tag_str(&tag)));
         }
-        r.slice(off, total)?; // comprueba límites
+        r.slice(off, total)?; // bounds check
         if is_container(&tag) {
             let mut children = Vec::new();
             let mut pos = off + header_len;
             while pos < off + total {
                 let (c, n) = Chunk::parse(buf, pos)?;
                 if n == 0 {
-                    return fmt_err(format!("bloque vacío en {pos:#x}"));
+                    return fmt_err(format!("empty chunk at {pos:#x}"));
                 }
                 children.push(c);
                 pos += n;
             }
             if pos != off + total {
-                return fmt_err(format!("los hijos de '{}' en {off:#x} se salen de su tamaño", tag_str(&tag)));
+                return fmt_err(format!("children of '{}' at {off:#x} overflow its size", tag_str(&tag)));
             }
             Ok((Chunk { tag, header, body: Body::Children(children) }, total))
         } else {
@@ -122,7 +122,7 @@ impl Chunk {
         }
     }
 
-    /// Lee una secuencia de bloques que ocupa todo `buf`.
+    /// Reads a sequence of chunks spanning all of `buf`.
     pub fn parse_all(buf: &[u8]) -> Result<Vec<Chunk>> {
         let mut out = Vec::new();
         let mut pos = 0;
@@ -134,7 +134,7 @@ impl Chunk {
         Ok(out)
     }
 
-    /// Contadores de la cabecera que dependen de los hijos: (offset, valor).
+    /// Header counters that depend on the children: (offset, value).
     fn child_counts(tag: &[u8; 4], children: &[Chunk]) -> Vec<(usize, u32)> {
         let count = |t: &[u8; 4]| children.iter().filter(|x| &x.tag == t).count() as u32;
         match tag {
@@ -145,7 +145,7 @@ impl Chunk {
         }
     }
 
-    /// Serializa el bloque (y sus hijos) al final de `out`.
+    /// Serializes the chunk (and its children) at the end of `out`.
     pub fn write(&self, out: &mut Vec<u8>) {
         let start = out.len();
         out.extend_from_slice(&self.header);

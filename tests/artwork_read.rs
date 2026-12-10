@@ -1,4 +1,4 @@
-//! Leer portadas de canciones (Rust y C) sobre la base real (testdata/, no incluida en git).
+//! Reading track covers (Rust and C) on the real database (testdata/, not included in git).
 
 use ipodkit::artwork::{rgb565_to_image, ArtworkDb};
 use ipodkit::ffi::*;
@@ -13,7 +13,7 @@ fn ipod() -> Option<Ipod> {
 }
 
 #[test]
-fn portada_en_cada_tamano() {
+fn cover_in_each_size() {
     let Some(ipod) = ipod() else { return };
     let db = ipod.database().unwrap();
     let art = ArtworkDb::parse(&std::fs::read(ipod.artwork_dir().join("ArtworkDB")).unwrap()).unwrap();
@@ -22,25 +22,25 @@ fn portada_en_cada_tamano() {
     let (small, big) = (formats.first().unwrap(), formats.last().unwrap());
 
     let t = db.tracks.iter().find(|t| t.artwork_id != 0).unwrap();
-    // 0: el mayor.
+    // 0: the largest.
     let c = ipod.track_artwork(t.dbid, 0).unwrap().unwrap();
     assert_eq!((c.image_id, c.width, c.height), (t.artwork_id, big.width, big.height));
     assert_eq!(c.rgb.len(), (c.width * c.height * 3) as usize);
     let (w, h, px) = art.read_image(&ipod.artwork_dir(), t.artwork_id, big.id).unwrap();
     assert_eq!(rgb565_to_image(w, h, &px).into_raw(), c.rgb);
-    // Un tamaño pequeño elige el menor que llegue; uno enorme, el mayor.
+    // A small size picks the smallest one that is big enough; a huge one, the largest.
     assert_eq!(ipod.track_artwork(t.dbid, 1).unwrap().unwrap().width, small.width);
     assert_eq!(ipod.track_artwork(t.dbid, small.width + 1).unwrap().unwrap().width, formats[1].width);
     assert_eq!(ipod.track_artwork(t.dbid, 100_000).unwrap().unwrap().width, big.width);
-    // PNG decodificable con el mismo contenido.
+    // Decodable PNG with the same content.
     let png = image::load_from_memory(&c.to_png().unwrap()).unwrap().to_rgb8();
     assert_eq!((png.width(), png.height()), (c.width, c.height));
     assert_eq!(png.into_raw(), c.rgb);
-    // Todas las canciones con portada la tienen legible.
+    // Every track with a cover has it readable.
     for t in db.tracks.iter().filter(|t| t.artwork_id != 0) {
         assert!(ipod.track_artwork(t.dbid, 0).unwrap().is_some());
     }
-    // Sin portada y canción inexistente.
+    // No cover, and a nonexistent track.
     if let Some(t) = db.tracks.iter().find(|t| t.artwork_id == 0) {
         assert!(ipod.track_artwork(t.dbid, 0).unwrap().is_none());
     }
@@ -48,7 +48,7 @@ fn portada_en_cada_tamano() {
 }
 
 #[test]
-fn portada_desde_c() {
+fn cover_from_c() {
     let Some(ipod) = ipod() else { return };
     let db = ipod.database().unwrap();
     let t = db.tracks.iter().find(|t| t.artwork_id != 0).unwrap();

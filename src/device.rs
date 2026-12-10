@@ -1,4 +1,4 @@
-//! Punto de entrada: un iPod montado (o una copia de su carpeta `iPod_Control`).
+//! Entry point: a mounted iPod (or a copy of its `iPod_Control` folder).
 
 use crate::cbk::{Cbk, CbkCheck};
 use crate::hashab::{self, SIGNATURE_LEN};
@@ -22,19 +22,19 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Resultado de comprobar las firmas hashAB de un iPod.
+/// Result of checking an iPod's hashAB signatures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HashAbCheck {
-    /// `Locations.itdb.cbk`: SHA1 de bloques + firma hashAB.
+    /// `Locations.itdb.cbk`: block SHA1s + hashAB signature.
     pub cbk_ok: bool,
-    /// Firma hashAB en la cabecera de iTunesCDB/iTunesDB.
+    /// hashAB signature in the iTunesCDB/iTunesDB header.
     pub itunesdb_ok: bool,
 }
 
 pub struct Ipod {
-    /// Raíz del dispositivo (la carpeta que contiene `iPod_Control`).
+    /// Device root (the folder containing `iPod_Control`).
     pub root: PathBuf,
-    /// En un lote: dónde va el audio y qué hay pendiente (ver `crate::batch`).
+    /// In a batch: where audio goes and what is pending (see `crate::batch`).
     pub(crate) staging: Option<std::sync::Arc<crate::batch::Staging>>,
 }
 
@@ -68,7 +68,7 @@ impl Ipod {
         SysInfo::from_file(&p)
     }
 
-    /// Ruta de la base binaria: iTunesCDB si existe, si no iTunesDB.
+    /// Path of the binary database: iTunesCDB if present, otherwise iTunesDB.
     pub fn itunesdb_path(&self) -> Result<PathBuf> {
         for name in ["iTunesCDB", "iTunesDB"] {
             let p = self.itunes_dir().join(name);
@@ -83,7 +83,7 @@ impl Ipod {
         Database::from_file(&self.itunesdb_path()?)
     }
 
-    /// Bases SQLite presentes en `iTunes Library.itlp`.
+    /// SQLite databases present in `iTunes Library.itlp`.
     pub fn sqlite_dbs(&self) -> Result<Vec<SqliteDb>> {
         let dir = self.itlp_dir();
         if !dir.is_dir() {
@@ -97,19 +97,19 @@ impl Ipod {
         paths.iter().map(|p| SqliteDb::inspect(p)).collect()
     }
 
-    /// UUID de 8 bytes para hashAB: los primeros 8 bytes del FireWireGUID (con ceros si es más corto).
+    /// 8-byte UUID for hashAB: the first 8 bytes of the FireWireGUID (zero-padded if shorter).
     pub fn hashab_uuid(&self) -> Result<[u8; 8]> {
         let guid = self
             .sysinfo()?
             .firewire_guid
-            .ok_or_else(|| Error::NotFound("FireWireGUID en SysInfoExtended".into()))?;
+            .ok_or_else(|| Error::NotFound("FireWireGUID in SysInfoExtended".into()))?;
         let mut uuid = [0u8; 8];
         let n = guid.len().min(8);
         uuid[..n].copy_from_slice(&guid[..n]);
         Ok(uuid)
     }
 
-    /// Comprueba las dos firmas hashAB: la del `.cbk` y la de la cabecera de iTunesCDB.
+    /// Checks both hashAB signatures: the `.cbk` one and the iTunesCDB header one.
     pub fn verify_hashab(&self) -> Result<HashAbCheck> {
         let uuid = self.hashab_uuid()?;
 
@@ -125,14 +125,14 @@ impl Ipod {
         Ok(HashAbCheck { cbk_ok, itunesdb_ok })
     }
 
-    /// Copia la base de datos de este iPod a `dst` (carpeta nueva o vacía) y la reescribe allí:
-    /// regenera iTunesCDB (comprimida y firmada) y `Locations.itdb.cbk`.
+    /// Copies this iPod's database to `dst` (a new or empty folder) and rewrites it there:
+    /// regenerates iTunesCDB (compressed and signed) and `Locations.itdb.cbk`.
     ///
-    /// Copia `iPod_Control/iTunes`, `iPod_Control/Artwork` y `Device/SysInfoExtended`;
-    /// los archivos de música no se copian. **Nunca escribe en el origen.**
+    /// Copies `iPod_Control/iTunes`, `iPod_Control/Artwork` and `Device/SysInfoExtended`;
+    /// music files are not copied. **Never writes to the source.**
     pub fn rewrite_copy(&self, dst: &Path, rnd: &[u8; 23]) -> Result<Ipod> {
         if dst.exists() && std::fs::read_dir(dst)?.next().is_some() {
-            return Err(Error::Format(format!("{} ya existe y no está vacía", dst.display())));
+            return Err(Error::Format(format!("{} already exists and is not empty", dst.display())));
         }
         let uuid = self.hashab_uuid()?;
 
@@ -156,7 +156,7 @@ impl Ipod {
         Ok(copy)
     }
 
-    /// Lee `Locations.itdb.cbk` y comprueba sus SHA1 contra `Locations.itdb`.
+    /// Reads `Locations.itdb.cbk` and checks its SHA1s against `Locations.itdb`.
     pub fn check_locations_cbk(&self) -> Result<(Cbk, CbkCheck)> {
         let dir = self.itlp_dir();
         let cbk = Cbk::parse(&std::fs::read(dir.join("Locations.itdb.cbk"))?, HASHAB_LEN)?;
