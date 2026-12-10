@@ -16,6 +16,7 @@ pub mod itunesdb;
 pub mod library;
 pub mod playlist;
 pub mod remove;
+pub mod volume;
 pub mod sysinfo;
 pub mod tree;
 pub mod writer;
@@ -36,6 +37,9 @@ pub enum Error {
     Format(String),
     #[error("no se encuentra {0}")]
     NotFound(String),
+    /// Problema con la unidad (expulsar, montar…).
+    #[error("{0}")]
+    Device(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
