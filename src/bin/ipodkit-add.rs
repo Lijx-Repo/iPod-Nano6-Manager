@@ -1,5 +1,5 @@
 //! Añade canciones MP3 a un iPod (o a una copia de su base de datos).
-//! Uso: ipodkit-add [--dispositivo] <raíz del iPod> <archivo.mp3>...
+//! Uso: ipodkit-add [--dispositivo] [--titulo <texto>] <raíz del iPod> <archivo.mp3>...
 //!
 //! Por seguridad, si la raíz es una unidad (p. ej. `F:\`) hay que indicar `--dispositivo`.
 
@@ -11,6 +11,16 @@ fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let device = args.iter().any(|a| a == "--dispositivo");
     args.retain(|a| a != "--dispositivo");
+    // --titulo <texto>: sustituye el título de las etiquetas (útil para pruebas).
+    let mut title = None;
+    if let Some(i) = args.iter().position(|a| a == "--titulo") {
+        if i + 1 >= args.len() {
+            eprintln!("--titulo necesita un valor");
+            std::process::exit(2);
+        }
+        title = Some(args.remove(i + 1));
+        args.remove(i);
+    }
     if args.len() < 2 {
         eprintln!("uso: ipodkit-add [--dispositivo] <raíz del iPod> <archivo.mp3>...");
         std::process::exit(2);
@@ -23,7 +33,10 @@ fn main() {
     let run = || -> ipodkit::Result<()> {
         let ipod = Ipod::open(root)?;
         for f in &args[1..] {
-            let info = TrackInfo::from_file(Path::new(f))?;
+            let mut info = TrackInfo::from_file(Path::new(f))?;
+            if let Some(t) = &title {
+                info.title = t.clone();
+            }
             let added = ipod.add_track(Path::new(f), &info, &hashab::LIBGPOD_RND)?;
             println!(
                 "Añadida: {} — {} ({}) → {}",
