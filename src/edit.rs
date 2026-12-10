@@ -6,9 +6,11 @@
 
 use crate::add::{
     child_text, dataset_list, entity, find_or_create_album_artist, genre, hu32, hu64, mhod_string, mhod_type, now_unix,
-    order_for_item_title, random_u64, set_u32, set_u8, sql_album_artist, CF_EPOCH, ENT_COMPOSER, ENT_TRACK_ARTIST,
+    order_for_item_title, random_u64, set_media_kind_mhit, set_media_kind_sql, set_u32, set_u8, sql_album_artist, CF_EPOCH,
+    ENT_COMPOSER, ENT_TRACK_ARTIST,
 };
 use crate::artwork::ArtworkDb;
+use crate::audio::MediaKind;
 use crate::playlist::scan_ids;
 use crate::remove::{cleanup_entities, drop_unused_album_artist, release_artwork, Refs};
 use crate::tree::Chunk;
@@ -35,6 +37,8 @@ pub struct TrackEdit {
     pub disc_count: Option<u32>,
     /// `Some(Some(imagen))`: nueva portada (JPEG/PNG); `Some(None)`: quitar la portada.
     pub artwork: Option<Option<Vec<u8>>>,
+    /// Pasarla a música, audiolibro o podcast.
+    pub media_kind: Option<MediaKind>,
 }
 
 /// Datos editables de una canción.
@@ -53,6 +57,7 @@ pub struct TrackTags {
     pub track_count: u32,
     pub disc_number: u32,
     pub disc_count: u32,
+    pub media_kind: MediaKind,
 }
 
 impl TrackTags {
@@ -70,6 +75,7 @@ impl TrackTags {
             track_count: hu32(t, 0x30),
             disc_number: hu32(t, 0x5C),
             disc_count: hu32(t, 0x60),
+            media_kind: MediaKind::from_code(hu32(t, 0xD0)).unwrap_or_default(),
         }
     }
 
@@ -91,6 +97,7 @@ impl TrackTags {
             track_count: e.track_count.unwrap_or(self.track_count),
             disc_number: e.disc_number.unwrap_or(self.disc_number),
             disc_count: e.disc_count.unwrap_or(self.disc_count),
+            media_kind: e.media_kind.unwrap_or(self.media_kind),
         }
     }
 
@@ -265,6 +272,9 @@ impl Ipod {
             ] {
                 set_u32(t, off, v);
             }
+            if after.media_kind != before.media_kind {
+                set_media_kind_mhit(t, after.media_kind);
+            }
             if edit.artwork.is_some() {
                 match new_art {
                     Some((id, len)) => {
@@ -370,6 +380,9 @@ impl Ipod {
                 params![after.composer, order, cp, pid],
             )?;
             gone.composer = old.composer;
+        }
+        if after.media_kind != before.media_kind {
+            set_media_kind_sql(&tx, pid, after.media_kind)?;
         }
         if after.genre != before.genre {
             let (gid, gorder) = match after.genre.as_deref() {

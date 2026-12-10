@@ -8,16 +8,18 @@
 //!     --compositor <t>  --comentario <t>  --anio <n>  --pista <n>  --pistas <n>
 //!     --disco <n>  --discos <n>  --portada <imagen>  --sin-portada
 //!     --estrellas <0-5>  --reproducciones <n>  --saltos <n>
+//!     --tipo musica|audiolibro|podcast
 //! Todo se escribe de una vez (en un lote).
 //! Por seguridad, si la raíz es una unidad (p. ej. `F:\`) hay que indicar `--dispositivo`.
 
+use ipodkit::audio::MediaKind;
 use ipodkit::edit::{TrackEdit, TrackTags};
 use ipodkit::{hashab, Ipod};
 use std::path::Path;
 
 const USO: &str = "uso: ipodkit-edit [--dispositivo] <raíz del iPod> <canción> [--titulo <t>] [--artista <t>] [--album <t>] \
 [--artista-album <t>] [--genero <t>] [--compositor <t>] [--comentario <t>] [--anio <n>] [--pista <n>] [--pistas <n>] \
-[--disco <n>] [--discos <n>] [--portada <imagen>] [--sin-portada] [--estrellas <0-5>] [--reproducciones <n>] [--saltos <n>]";
+[--disco <n>] [--discos <n>] [--portada <imagen>] [--sin-portada] [--estrellas <0-5>] [--reproducciones <n>] [--saltos <n>] [--tipo musica|audiolibro|podcast]";
 
 /// Cambios de valoración y reproducciones.
 #[derive(Default)]
@@ -66,6 +68,14 @@ fn parse() -> ipodkit::Result<(bool, String, String, TrackEdit, Stats)> {
                     return Err(bad(format!("--estrellas {n}: de 0 a 5")));
                 }
                 st.stars = Some(n as u8);
+            }
+            "--tipo" => {
+                e.media_kind = Some(match val()?.as_str() {
+                    "musica" | "música" => MediaKind::Music,
+                    "audiolibro" => MediaKind::Audiobook,
+                    "podcast" => MediaKind::Podcast,
+                    v => return Err(bad(format!("--tipo {v}: musica, audiolibro o podcast"))),
+                })
             }
             "--reproducciones" => st.plays = Some(num(val()?)?),
             "--saltos" => st.skips = Some(num(val()?)?),
@@ -123,6 +133,15 @@ fn show(t: &TrackTags) {
         ("año", t.year.to_string()),
         ("pista", format!("{} de {}", t.track_number, t.track_count)),
         ("disco", format!("{} de {}", t.disc_number, t.disc_count)),
+        (
+            "tipo",
+            match t.media_kind {
+                MediaKind::Music => "música",
+                MediaKind::Audiobook => "audiolibro",
+                MediaKind::Podcast => "podcast",
+            }
+            .into(),
+        ),
     ] {
         println!("  {:<19}{v}", format!("{k}:"));
     }
@@ -156,7 +175,8 @@ fn run() -> ipodkit::Result<()> {
         && edit.track_count.is_none()
         && edit.disc_number.is_none()
         && edit.disc_count.is_none()
-        && edit.artwork.is_none();
+        && edit.artwork.is_none()
+        && edit.media_kind.is_none();
     let no_stats = stats.stars.is_none() && stats.plays.is_none() && stats.skips.is_none();
     if no_tags && no_stats {
         println!("[{}]", t.id);

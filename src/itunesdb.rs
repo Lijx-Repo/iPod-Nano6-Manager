@@ -84,6 +84,10 @@ pub struct Track {
 }
 
 impl Track {
+    /// Música, audiolibro o podcast (`None` si es otro tipo, p. ej. vídeo).
+    pub fn media_kind(&self) -> Option<crate::audio::MediaKind> {
+        crate::audio::MediaKind::from_code(self.media_type)
+    }
     pub fn title(&self) -> Option<&str> {
         self.strings.get(&mhod::TITLE).map(String::as_str)
     }

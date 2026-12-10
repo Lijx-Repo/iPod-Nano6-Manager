@@ -35,6 +35,20 @@ pub const IPODKIT_ERR_INTERNAL: c_int = 7;
 
 /// Valor de los números de `ipodkit_track_edit` que significa "no cambiar".
 pub const IPODKIT_KEEP: i32 = -1;
+/// Tipos de contenido (`media_kind`).
+pub const IPODKIT_MEDIA_MUSIC: i32 = 1;
+pub const IPODKIT_MEDIA_PODCAST: i32 = 4;
+pub const IPODKIT_MEDIA_AUDIOBOOK: i32 = 8;
+
+fn media_kind(v: i32) -> R<Option<crate::audio::MediaKind>> {
+    match v {
+        IPODKIT_KEEP => Ok(None),
+        v => crate::audio::MediaKind::from_code(v.max(0) as u32)
+            .filter(|_| v > 0)
+            .map(Some)
+            .ok_or_else(|| Fail::Arg(format!("media_kind = {v}: usa IPODKIT_MEDIA_* o IPODKIT_KEEP"))),
+    }
+}
 
 // ---------------------------------------------------------------- errores
 
@@ -297,6 +311,8 @@ pub struct IpodkitTrack {
     pub new_plays: u32,
     pub new_skips: u32,
     pub last_skipped: i64,
+    /// IPODKIT_MEDIA_MUSIC, _PODCAST o _AUDIOBOOK (otros valores: vídeo, etc.).
+    pub media_kind: u32,
 }
 
 struct OwnedTrack {
@@ -418,6 +434,7 @@ pub unsafe extern "C" fn ipodkit_tracks_get(list: *const IpodkitTracks, index: u
             new_plays: st.new_plays,
             new_skips: st.new_skips,
             last_skipped: st.last_skipped.unwrap_or(0),
+            media_kind: t.media_type,
         });
         Ok(())
     })
@@ -442,15 +459,29 @@ pub struct IpodkitAdded {
     pub artwork_reused: bool,
 }
 
-/// Copia al iPod un MP3 o un AAC (.m4a) y lo añade a la biblioteca con los datos de sus
-/// etiquetas. `title` y `artwork_path` (JPEG/PNG) son opcionales (NULL) y sustituyen al título
-/// y a la portada del archivo. `out` puede ser NULL.
+/// Copia al iPod un MP3, AAC o Apple Lossless (.m4a/.m4b) y lo añade a la biblioteca con los
+/// datos de sus etiquetas. `title` y `artwork_path` (JPEG/PNG) son opcionales (NULL) y
+/// sustituyen al título y a la portada del archivo. `out` puede ser NULL.
 #[no_mangle]
 pub unsafe extern "C" fn ipodkit_add_track(
     ipod: *const Ipod,
     audio_path: *const c_char,
     title: *const c_char,
     artwork_path: *const c_char,
+    out: *mut IpodkitAdded,
+) -> c_int {
+    ipodkit_add_track_as(ipod, audio_path, title, artwork_path, IPODKIT_KEEP, out)
+}
+
+/// Como `ipodkit_add_track`, indicando el tipo de contenido (IPODKIT_MEDIA_*); con
+/// IPODKIT_KEEP se deduce del archivo (.m4b = audiolibro; si no, música).
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_add_track_as(
+    ipod: *const Ipod,
+    audio_path: *const c_char,
+    title: *const c_char,
+    artwork_path: *const c_char,
+    media_kind_: i32,
     out: *mut IpodkitAdded,
 ) -> c_int {
     guard(|| {
@@ -462,6 +493,9 @@ pub unsafe extern "C" fn ipodkit_add_track(
         }
         if let Some(a) = opt_text(artwork_path, "artwork_path")? {
             info.artwork = Some(std::fs::read(a)?);
+        }
+        if let Some(k) = media_kind(media_kind_)? {
+            info.media_kind = k;
         }
         let r = ipod.add_track(audio, &info, &LIBGPOD_RND)?;
         put(
@@ -495,6 +529,8 @@ pub struct IpodkitTrackEdit {
     pub disc_number: i32,
     pub disc_count: i32,
     pub artwork_path: *const c_char,
+    /// IPODKIT_MEDIA_* o IPODKIT_KEEP.
+    pub media_kind: i32,
 }
 
 /// Deja `edit` sin cambios (textos a NULL, números a IPODKIT_KEEP).
@@ -516,6 +552,7 @@ pub unsafe extern "C" fn ipodkit_track_edit_init(edit: *mut IpodkitTrackEdit) {
             disc_number: IPODKIT_KEEP,
             disc_count: IPODKIT_KEEP,
             artwork_path: ptr::null(),
+            media_kind: IPODKIT_KEEP,
         },
     );
 }
@@ -550,6 +587,7 @@ unsafe fn to_edit(e: &IpodkitTrackEdit) -> R<TrackEdit> {
         disc_number: num(e.disc_number, "disc_number")?,
         disc_count: num(e.disc_count, "disc_count")?,
         artwork,
+        media_kind: media_kind(e.media_kind)?,
     })
 }
 

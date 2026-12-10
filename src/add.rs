@@ -4,7 +4,7 @@
 //! Lo que no sabemos interpretar se copia de una canción existente del mismo tipo
 //! (plantilla), con sus estadísticas, carátula y datos gapless reiniciados.
 
-use crate::audio::{AudioKind, TrackInfo};
+use crate::audio::{AudioKind, MediaKind, TrackInfo};
 use crate::tree::{Body, Chunk};
 use crate::writer::{DbFile, HashAbKey};
 use crate::{cbk, fmt_err, Error, Ipod, Result};
@@ -187,7 +187,10 @@ impl Ipod {
                 let c: Vec<&Chunk> = tracks.iter().filter(|t| filter(t)).collect();
                 c.iter().find(|t| hu32(t, 0x50) == 0).or(c.first()).map(|c| (*c).clone())
             };
-            match pick(&|t| hu32(t, 0x18) == marker) {
+            // ALAC y AAC comparten marca: se distinguen por la descripción (mhod 6).
+            let lossless = |t: &Chunk| child_text(t, 6).is_some_and(|s| s.contains("Lossless"));
+            let alac = info.kind == AudioKind::Alac;
+            match pick(&|t| hu32(t, 0x18) == marker && lossless(t) == alac) {
                 Some(t) => (t, true),
                 None => (
                     pick(&|t| hu32(t, 0xD0) == 1)
@@ -317,6 +320,7 @@ impl Ipod {
             set_u8(&mut t, 0xA4, 1);
             set_u32(&mut t, 0x160, *art_id);
         }
+        set_media_kind_mhit(&mut t, info.media_kind);
         set_u64(&mut t, 0x70, track_pid);
         set_u64(&mut t, 0xA8, track_pid);
         set_u64(&mut t, 0xBC, sample_count);
@@ -555,6 +559,9 @@ impl Ipod {
                 physical_order,
             ],
         )?;
+        if info.media_kind != MediaKind::Music {
+            set_media_kind_sql(&tx, ids.track_pid, info.media_kind)?;
+        }
 
         let sample_count = info.duration_ms as i64 * info.sample_rate as i64 / 1000;
         tx.execute(
@@ -584,6 +591,47 @@ impl Ipod {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// Tipo de contenido en el mhit (según libgpod): 0xD0 tipo, 0xA5 no entra en aleatorio,
+/// 0xA6 recuerda la posición, 0xA7 opciones de podcast y 0xB2 "sin escuchar" (2, la
+/// viñeta azul de los podcasts) o escuchado (1). iTunes también pone 2 en canciones sin
+/// reproducir, así que 0xB2 sólo se toca en podcasts.
+pub(crate) fn set_media_kind_mhit(t: &mut Chunk, kind: MediaKind) {
+    set_u32(t, 0xD0, kind.code());
+    set_u8(t, 0xA5, kind.is_spoken() as u8);
+    set_u8(t, 0xA6, kind.is_spoken() as u8);
+    set_u8(t, 0xA7, (kind == MediaKind::Podcast) as u8);
+    if kind == MediaKind::Podcast {
+        set_u8(t, 0xB2, if hu32(t, 0x50) == 0 { 2 } else { 1 });
+    }
+}
+
+/// Tipo de contenido en Library.itdb: columnas de `item`, fila de `podcast_info` y los
+/// tipos que contiene la lista principal.
+pub(crate) fn set_media_kind_sql(tx: &Connection, pid: i64, kind: MediaKind) -> Result<()> {
+    tx.execute(
+        "UPDATE item SET media_kind = ?1, is_song = ?2, is_audio_book = ?3, is_podcast = ?4,
+            remember_bookmark = ?5, exclude_from_shuffle = ?5 WHERE pid = ?6",
+        params![
+            kind.code(),
+            kind == MediaKind::Music,
+            kind == MediaKind::Audiobook,
+            kind == MediaKind::Podcast,
+            kind.is_spoken(),
+            pid
+        ],
+    )?;
+    if kind == MediaKind::Podcast {
+        tx.execute("INSERT OR IGNORE INTO podcast_info (item_pid) VALUES (?)", [pid])?;
+    } else {
+        tx.execute("DELETE FROM podcast_info WHERE item_pid = ?", [pid])?;
+    }
+    tx.execute(
+        "UPDATE container SET media_kinds = COALESCE(media_kinds, 0) | ? WHERE pid = (SELECT primary_container_pid FROM db_info)",
+        [kind.code()],
+    )?;
+    Ok(())
 }
 
 /// Álbum (mhia) y artista de álbum (mhii) de una canción: (id, pid) de cada uno y si son nuevos.

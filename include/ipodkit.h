@@ -131,6 +131,7 @@ typedef struct ipodkit_track {
     uint32_t new_plays;   /* reproducciones en el iPod desde ipodkit_mark_stats_synced */
     uint32_t new_skips;   /* saltos en el iPod desde ipodkit_mark_stats_synced */
     int64_t last_skipped; /* segundos Unix (UTC); 0 si no hay */
+    uint32_t media_kind;  /* IPODKIT_MEDIA_* (otros valores: vídeo, etc.) */
 } ipodkit_track;
 
 typedef struct ipodkit_tracks ipodkit_tracks;
@@ -152,13 +153,22 @@ typedef struct ipodkit_added {
     bool artwork_reused; /* la portada ya estaba en el iPod */
 } ipodkit_added;
 
-/* Copia al iPod un MP3 o un AAC (.m4a) y lo añade con los datos de sus etiquetas.
- * title y artwork_path (JPEG/PNG) son opcionales (NULL): sustituyen al título y a la
- * portada del archivo. out puede ser NULL. */
+#define IPODKIT_KEEP (-1)
+
+/* Tipos de contenido (media_kind). */
+#define IPODKIT_MEDIA_MUSIC 1
+#define IPODKIT_MEDIA_PODCAST 4   /* menú Podcasts; agrupados por álbum (= programa) */
+#define IPODKIT_MEDIA_AUDIOBOOK 8 /* menú Audiolibros */
+
+/* Copia al iPod un MP3, AAC o Apple Lossless (.m4a/.m4b) y lo añade con los datos de sus
+ * etiquetas. title y artwork_path (JPEG/PNG) son opcionales (NULL): sustituyen al título y
+ * a la portada del archivo. out puede ser NULL. */
 IPODKIT_API int ipodkit_add_track(const ipodkit_ipod *ipod, const char *audio_path, const char *title,
                                   const char *artwork_path, ipodkit_added *out);
-
-#define IPODKIT_KEEP (-1)
+/* Igual, indicando el tipo de contenido (IPODKIT_MEDIA_*); con IPODKIT_KEEP se deduce del
+ * archivo (.m4b = audiolibro; si no, música). */
+IPODKIT_API int ipodkit_add_track_as(const ipodkit_ipod *ipod, const char *audio_path, const char *title,
+                                     const char *artwork_path, int32_t media_kind, ipodkit_added *out);
 
 /* Cambios para ipodkit_edit_track; inicializar con ipodkit_track_edit_init.
  * Textos: NULL = no cambiar, "" = borrar (el título no se puede borrar).
@@ -178,6 +188,7 @@ typedef struct ipodkit_track_edit {
     int32_t disc_number;
     int32_t disc_count;
     const char *artwork_path;
+    int32_t media_kind; /* IPODKIT_MEDIA_* o IPODKIT_KEEP */
 } ipodkit_track_edit;
 
 IPODKIT_API void ipodkit_track_edit_init(ipodkit_track_edit *edit);
