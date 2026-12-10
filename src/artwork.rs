@@ -341,3 +341,70 @@ pub fn rgb565_to_image(w: u32, h: u32, px: &[u8]) -> RgbImage {
         image::Rgb([(r * 255 / 31) as u8, (g * 255 / 63) as u8, (b * 255 / 31) as u8])
     })
 }
+
+/// Portada de una canción, lista para mostrar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cover {
+    /// Id de la imagen en ArtworkDB.
+    pub image_id: u32,
+    pub width: u32,
+    pub height: u32,
+    /// Píxeles RGB de 8 bits por canal, fila a fila (`width * height * 3` bytes).
+    pub rgb: Vec<u8>,
+}
+
+impl Cover {
+    /// Codifica la portada en PNG.
+    pub fn to_png(&self) -> Result<Vec<u8>> {
+        let img = RgbImage::from_raw(self.width, self.height, self.rgb.clone())
+            .ok_or_else(|| Error::Format("tamaño de portada incoherente".into()))?;
+        let mut out = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .map_err(|e| Error::Format(format!("no se puede codificar en PNG: {e}")))?;
+        Ok(out)
+    }
+}
+
+impl crate::Ipod {
+    /// Portada de la canción `dbid`, o `None` si no tiene. El iPod guarda cada portada en
+    /// varios tamaños: se elige el menor que mida al menos `min_size` píxeles de ancho
+    /// (con 0, o si ninguno llega, el mayor).
+    pub fn track_artwork(&self, dbid: u64, min_size: u32) -> Result<Option<Cover>> {
+        let track = self
+            .database()?
+            .tracks
+            .into_iter()
+            .find(|t| t.dbid == dbid)
+            .ok_or_else(|| Error::NotFound(format!("canción con dbid {dbid:#x}")))?;
+        if track.artwork_id == 0 {
+            return Ok(None);
+        }
+        let path = self.artwork_dir().join("ArtworkDB");
+        if !path.exists() {
+            return Ok(None);
+        }
+        let art = ArtworkDb::parse(&std::fs::read(&path)?)?;
+        let image_id = track.artwork_id;
+        let mhii = art
+            .images()
+            .iter()
+            .find(|m| m.header_u32(0x10) == Some(image_id))
+            .ok_or_else(|| Error::Format(format!("la canción apunta a la imagen {image_id}, que no está en ArtworkDB")))?;
+        // Formatos que tiene esta imagen, con su ancho.
+        let mut sizes: Vec<(u32, u32)> = mhii
+            .children()
+            .iter()
+            .filter_map(mhni_of)
+            .map(|d| (u16_at(d, 0x22) as u32, u32_at(d, 0x10)))
+            .collect();
+        sizes.sort();
+        let &(_, format) = sizes
+            .iter()
+            .find(|(w, _)| min_size > 0 && *w >= min_size)
+            .or(sizes.last())
+            .ok_or_else(|| Error::Format(format!("la imagen {image_id} no tiene ningún tamaño")))?;
+        let (width, height, px) = art.read_image(&self.artwork_dir(), image_id, format)?;
+        let rgb = rgb565_to_image(width, height, &px).into_raw();
+        Ok(Some(Cover { image_id, width, height, rgb }))
+    }
+}

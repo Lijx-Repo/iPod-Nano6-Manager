@@ -241,6 +241,8 @@ pub struct IpodkitTrack {
     /// Fechas en segundos Unix; 0 si no hay.
     pub time_added: i64,
     pub last_played: i64,
+    /// Id de la imagen de portada (0 = sin portada). Ver `ipodkit_track_artwork`.
+    pub artwork_id: u32,
 }
 
 struct OwnedTrack {
@@ -353,6 +355,7 @@ pub unsafe extern "C" fn ipodkit_tracks_get(list: *const IpodkitTracks, index: u
             rating: t.rating as u32,
             time_added: mac_to_unix(t.time_added).unwrap_or(0),
             last_played: mac_to_unix(t.last_played).unwrap_or(0),
+            artwork_id: t.artwork_id,
         });
         Ok(())
     })
@@ -506,6 +509,83 @@ pub unsafe extern "C" fn ipodkit_remove_track(ipod: *const Ipod, dbid: u64) -> c
         handle(ipod, "ipod")?.remove_track(dbid, &LIBGPOD_RND)?;
         Ok(())
     })
+}
+
+// ---------------------------------------------------------------- portadas
+
+/// Portada de una canción (opaca).
+pub struct IpodkitImage {
+    cover: crate::artwork::Cover,
+}
+
+/// Portada de la canción `dbid`. Si no tiene, devuelve IPODKIT_OK y deja `*out` a NULL.
+/// Se elige el tamaño menor que mida al menos `min_size` píxeles de ancho (0 = el mayor).
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_track_artwork(ipod: *const Ipod, dbid: u64, min_size: u32, out: *mut *mut IpodkitImage) -> c_int {
+    guard(|| {
+        if out.is_null() {
+            return Err(Fail::Arg("out es NULL".into()));
+        }
+        out.write(ptr::null_mut());
+        if let Some(cover) = handle(ipod, "ipod")?.track_artwork(dbid, min_size)? {
+            out.write(Box::into_raw(Box::new(IpodkitImage { cover })));
+        }
+        Ok(())
+    })
+}
+
+/// Tamaño de la imagen. Las salidas pueden ser NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_image_size(img: *const IpodkitImage, width: *mut u32, height: *mut u32) {
+    if let Some(i) = img.as_ref() {
+        put(width, i.cover.width);
+        put(height, i.cover.height);
+    }
+}
+
+/// Píxeles RGB (3 bytes por píxel, fila a fila, sin relleno). Valen mientras viva la imagen.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_image_rgb(img: *const IpodkitImage, len: *mut usize) -> *const u8 {
+    match img.as_ref() {
+        Some(i) => {
+            put(len, i.cover.rgb.len());
+            i.cover.rgb.as_ptr()
+        }
+        None => {
+            put(len, 0);
+            ptr::null()
+        }
+    }
+}
+
+/// Codifica la imagen en PNG. Liberar `*data` con `ipodkit_bytes_free(*data, *len)`.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_image_png(img: *const IpodkitImage, data: *mut *mut u8, len: *mut usize) -> c_int {
+    guard(|| {
+        if data.is_null() || len.is_null() {
+            return Err(Fail::Arg("data o len es NULL".into()));
+        }
+        let png = handle(img, "img")?.cover.to_png()?.into_boxed_slice();
+        len.write(png.len());
+        data.write(Box::into_raw(png).cast());
+        Ok(())
+    })
+}
+
+/// Libera unos bytes devueltos por ipodkit (admite NULL).
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_bytes_free(data: *mut u8, len: usize) {
+    if !data.is_null() {
+        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(data, len)));
+    }
+}
+
+/// Libera una imagen (admite NULL).
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_image_free(img: *mut IpodkitImage) {
+    if !img.is_null() {
+        drop(Box::from_raw(img));
+    }
 }
 
 // ---------------------------------------------------------------- listas

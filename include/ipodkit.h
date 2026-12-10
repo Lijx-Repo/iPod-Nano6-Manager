@@ -103,6 +103,7 @@ typedef struct ipodkit_track {
     uint32_t rating;     /* 0-100, 20 por estrella */
     int64_t time_added;  /* segundos Unix; 0 si no hay */
     int64_t last_played; /* segundos Unix; 0 si no hay */
+    uint32_t artwork_id; /* 0 = sin portada */
 } ipodkit_track;
 
 typedef struct ipodkit_tracks ipodkit_tracks;
@@ -160,6 +161,22 @@ IPODKIT_API int ipodkit_edit_track(const ipodkit_ipod *ipod, uint64_t dbid, cons
 
 /* Quita la canción del iPod: base de datos, listas y archivo de audio. */
 IPODKIT_API int ipodkit_remove_track(const ipodkit_ipod *ipod, uint64_t dbid);
+
+/* ------------------------------------------------------------------ portadas */
+
+typedef struct ipodkit_image ipodkit_image;
+
+/* Portada de una canción. Si no tiene, devuelve IPODKIT_OK con *out = NULL.
+ * El iPod guarda varios tamaños: se elige el menor que mida al menos min_size píxeles de
+ * ancho (0 = el mayor; en el nano 6G, 240x240). */
+IPODKIT_API int ipodkit_track_artwork(const ipodkit_ipod *ipod, uint64_t dbid, uint32_t min_size, ipodkit_image **out);
+IPODKIT_API void ipodkit_image_size(const ipodkit_image *img, uint32_t *width, uint32_t *height);
+/* Píxeles RGB, 3 bytes por píxel, fila a fila sin relleno. Valen mientras viva la imagen. */
+IPODKIT_API const uint8_t *ipodkit_image_rgb(const ipodkit_image *img, size_t *len);
+/* La imagen en PNG; liberar con ipodkit_bytes_free(*data, *len). */
+IPODKIT_API int ipodkit_image_png(const ipodkit_image *img, uint8_t **data, size_t *len);
+IPODKIT_API void ipodkit_image_free(ipodkit_image *img);
+IPODKIT_API void ipodkit_bytes_free(uint8_t *data, size_t len);
 
 /* ------------------------------------------------------------------ listas */
 

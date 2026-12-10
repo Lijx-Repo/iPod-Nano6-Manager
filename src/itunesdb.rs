@@ -77,6 +77,8 @@ pub struct Track {
     pub time_modified: u32,
     pub last_played: u32,
     pub media_type: u32,
+    /// Id de la imagen de portada en ArtworkDB (0 = sin portada).
+    pub artwork_id: u32,
     /// Textos por tipo de mhod (1 título, 2 ruta, 3 álbum, 4 artista, 5 género…).
     pub strings: BTreeMap<u32, String>,
 }
@@ -307,6 +309,7 @@ fn parse_mhit(it: &[u8]) -> Result<Track> {
         time_added: r.u32_if(0x68, h)?,
         dbid: r.u64_if(0x70, h)?,
         media_type: r.u32_if(0xD0, h)?,
+        artwork_id: r.u32_if(0x160, h)?,
         strings: parse_mhods(it, h, n_mhods)?,
     })
 }
