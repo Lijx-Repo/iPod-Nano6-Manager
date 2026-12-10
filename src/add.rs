@@ -4,7 +4,7 @@
 //! Lo que no sabemos interpretar se copia de una canción existente del mismo tipo
 //! (plantilla), con sus estadísticas, carátula y datos gapless reiniciados.
 
-use crate::audio::TrackInfo;
+use crate::audio::{AudioKind, TrackInfo};
 use crate::tree::{Body, Chunk};
 use crate::writer::{DbFile, HashAbKey};
 use crate::{cbk, fmt_err, Error, Ipod, Result};
@@ -179,18 +179,34 @@ impl Ipod {
         let track_id2 = new_id(); // campo 0x1F4 (en iTunes: id + 1)
         let track_pid = new_pid(&mut pids_used);
 
-        // --- plantilla: canción del mismo tipo, preferiblemente sin reproducir ---
+        // --- plantilla: canción del mismo tipo, preferiblemente sin reproducir; si no hay
+        //     ninguna de ese tipo, cualquier canción de audio y se corrige lo que depende del tipo ---
         let marker = info.kind.marker();
-        let template = {
+        let (template, same_type) = {
             let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no hay lista de canciones".into()))?;
-            let same: Vec<&Chunk> = tracks.iter().filter(|t| hu32(t, 0x18) == marker).collect();
-            same.iter()
-                .find(|t| hu32(t, 0x50) == 0)
-                .or(same.first())
-                .map(|c| (*c).clone())
-                .ok_or_else(|| Error::Format("no hay ninguna canción de ese tipo que sirva de plantilla".into()))?
+            let pick = |filter: &dyn Fn(&Chunk) -> bool| -> Option<Chunk> {
+                let c: Vec<&Chunk> = tracks.iter().filter(|t| filter(t)).collect();
+                c.iter().find(|t| hu32(t, 0x50) == 0).or(c.first()).map(|c| (*c).clone())
+            };
+            match pick(&|t| hu32(t, 0x18) == marker) {
+                Some(t) => (t, true),
+                None => (
+                    pick(&|t| hu32(t, 0xD0) == 1)
+                        .ok_or_else(|| Error::Format("no hay ninguna canción de audio que sirva de plantilla".into()))?,
+                    false,
+                ),
+            }
         };
         let template_pid = hu64(&template, 0x70) as i64;
+        // Descripción del tipo (mhod 6): la de la plantilla si es del mismo tipo; si no, en el
+        // idioma de la plantilla.
+        let template_kind = template.children().iter().find(|m| mhod_type(m) == 6).cloned();
+        let kind_name: Option<String> = if same_type {
+            None
+        } else {
+            let spanish = template_kind.as_ref().and_then(mhod_text).is_none_or(|s| s.starts_with("Archivo"));
+            Some(info.kind.kind_name(spanish).to_owned())
+        };
 
         // --- carátula (si hay imagen y el iPod tiene ArtworkDB) ---
         let artdb_path = self.artwork_dir().join("ArtworkDB");
@@ -325,6 +341,12 @@ impl Ipod {
         set_u8(&mut t, 0x1F, 0); // valoración
         set_u16(&mut t, 0x7C, 0); // número de carátulas
         set_u8(&mut t, 0xA4, 2); // sin carátula
+        if !same_type || info.kind != AudioKind::Mp3 {
+            // En MP3 de la misma clase se conserva 0x1C de la plantilla (VBR/CBR).
+            let (b1, b2) = info.kind.type_bytes();
+            set_u8(&mut t, 0x1C, b1);
+            set_u8(&mut t, 0x1D, b2);
+        }
         if let Some((_, art_id, src_len)) = &artwork {
             set_u16(&mut t, 0x7C, 1);
             set_u32(&mut t, 0x80, *src_len);
@@ -335,7 +357,10 @@ impl Ipod {
         set_u64(&mut t, 0xA8, track_pid);
         set_u64(&mut t, 0xBC, sample_count);
 
-        let filetype_mhod = template.children().iter().find(|m| mhod_type(m) == 6).cloned();
+        let filetype_mhod = match &kind_name {
+            None => template_kind.clone(),
+            Some(k) => Some(mhod_string(6, k)),
+        };
         let mut mhods = vec![mhod_string(1, &info.title), mhod_string(2, &ipod_path)];
         let opt = |k: u32, v: &Option<String>, out: &mut Vec<Chunk>| {
             if let Some(s) = v.as_deref().filter(|s| !s.is_empty()) {
@@ -384,6 +409,7 @@ impl Ipod {
             artist_pid: artist_ref.map(|a| a.1 as i64).unwrap_or(0),
             artist_is_new,
             artwork_id: artwork.as_ref().map(|a| a.1 as i64),
+            kind_name: kind_name.clone(),
         };
         self.add_track_sqlite(info, &ids, &location, size as i64, now)?;
         if let Some((Some(art), _, _)) = &artwork {
@@ -440,10 +466,27 @@ impl Ipod {
 
         // Locations.itdb
         let loc = Connection::open(itlp.join("Locations.itdb"))?;
-        let kind_id: i64 = loc
-            .query_row("SELECT kind_id FROM location WHERE item_pid = ?", [ids.template_pid], |r| r.get(0))
-            .optional()?
-            .unwrap_or(1);
+        let kind_id: i64 = match &ids.kind_name {
+            // Tipo nuevo en este iPod: su descripción en location_kind_map (Library.itdb).
+            Some(name) => {
+                let lib = Connection::open(itlp.join("Library.itdb"))?;
+                let found: Option<i64> = lib
+                    .query_row("SELECT id FROM location_kind_map WHERE kind = ?", [name], |r| r.get(0))
+                    .optional()?;
+                match found {
+                    Some(id) => id,
+                    None => {
+                        let id: i64 = lib.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM location_kind_map", [], |r| r.get(0))?;
+                        lib.execute("INSERT INTO location_kind_map (id, kind) VALUES (?, ?)", params![id, name])?;
+                        id
+                    }
+                }
+            }
+            None => loc
+                .query_row("SELECT kind_id FROM location WHERE item_pid = ?", [ids.template_pid], |r| r.get(0))
+                .optional()?
+                .unwrap_or(1),
+        };
         loc.execute(
             "INSERT INTO location (item_pid, sub_id, base_location_id, location_type, location, extension, kind_id, date_created, file_size)
              VALUES (?, 0, 1, ?, ?, ?, ?, ?, ?)",
@@ -607,6 +650,8 @@ struct SqlIds {
     artist_pid: i64,
     artist_is_new: bool,
     artwork_id: Option<i64>,
+    /// Descripción del tipo si la plantilla es de otro tipo (None: la de la plantilla).
+    kind_name: Option<String>,
 }
 
 /// Entidad con orden propio: tabla, columna de nombre, de clave de orden, de orden,

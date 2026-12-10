@@ -1,5 +1,5 @@
-//! Añade canciones MP3 a un iPod (o a una copia de su base de datos).
-//! Uso: ipodkit-add [--dispositivo] [--titulo <texto>] [--portada <imagen>] <raíz del iPod> <archivo.mp3>...
+//! Añade canciones MP3 o AAC (.m4a) a un iPod (o a una copia de su base de datos).
+//! Uso: ipodkit-add [--dispositivo] [--titulo <texto>] [--portada <imagen>] <raíz del iPod> <archivo.mp3|.m4a>...
 //!
 //! Por seguridad, si la raíz es una unidad (p. ej. `F:\`) hay que indicar `--dispositivo`.
 
@@ -21,7 +21,7 @@ fn main() {
         title = Some(args.remove(i + 1));
         args.remove(i);
     }
-    // --portada <imagen>: usa esta imagen (JPEG/PNG) en vez de la incrustada en el MP3.
+    // --portada <imagen>: usa esta imagen (JPEG/PNG) en vez de la incrustada en el archivo.
     let mut cover = None;
     if let Some(i) = args.iter().position(|a| a == "--portada") {
         if i + 1 >= args.len() {
@@ -32,7 +32,7 @@ fn main() {
         args.remove(i);
     }
     if args.len() < 2 {
-        eprintln!("uso: ipodkit-add [--dispositivo] <raíz del iPod> <archivo.mp3>...");
+        eprintln!("uso: ipodkit-add [--dispositivo] <raíz del iPod> <archivo.mp3|.m4a>...");
         std::process::exit(2);
     }
     let root = Path::new(&args[0]);
