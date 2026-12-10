@@ -156,6 +156,60 @@ fn audiolibro_desde_m4b_y_podcast() {
     healthy(&f.ipod);
 }
 
+/// (album_pid de la canción, item_count de su álbum)
+fn album_of(ipod: &Ipod, pid: i64) -> (i64, i64) {
+    library(ipod)
+        .query_row("SELECT i.album_pid, a.item_count FROM item i JOIN album a ON a.pid = i.album_pid WHERE i.pid = ?", [pid], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap()
+}
+
+/// Un podcast con el mismo álbum y artista que una canción no entra en el álbum de la
+/// música (el iPod contaría todas sus pistas como episodios), y al revés.
+#[test]
+fn podcast_en_album_propio() {
+    let (Some(f), Some(aac)) = (fixture("podalbum"), audio("sleep_away.m4a")) else { return };
+    let info = TrackInfo::from_file(&aac).unwrap();
+    let pod = |t: &str| TrackInfo { title: t.into(), media_kind: MediaKind::Podcast, ..info.clone() };
+    let b = f.ipod.batch().unwrap();
+    let song = b.add_track(&aac, &info, RND).unwrap();
+    let ep1 = b.add_track(&aac, &pod("Episodio 1"), RND).unwrap();
+    let ep2 = b.add_track(&aac, &pod("Episodio 2"), RND).unwrap();
+    b.commit().unwrap();
+
+    let (music_album, _) = album_of(&f.ipod, song.pid);
+    let (pod_album, n) = album_of(&f.ipod, ep1.pid);
+    assert_ne!(music_album, pod_album);
+    assert_eq!(album_of(&f.ipod, ep2.pid), (pod_album, 2));
+    let tracks = f.ipod.database().unwrap().tracks;
+    let album_id = |pid: i64| u32::from_le_bytes(mhit(&f.ipod, pid as u64)[0x120..0x124].try_into().unwrap());
+    assert_ne!(album_id(song.pid), album_id(ep1.pid));
+    assert_eq!(album_id(ep1.pid), album_id(ep2.pid));
+    assert!(tracks.iter().filter(|t| album_id(t.dbid as i64) == album_id(ep1.pid)).all(|t| t.media_kind() == Some(MediaKind::Podcast)));
+    assert_eq!(n, 2);
+    healthy(&f.ipod);
+
+    // Un episodio pasa a música: se va al álbum de la música.
+    let (_, music_n) = album_of(&f.ipod, song.pid);
+    f.ipod.edit_track(ep2.pid as u64, &TrackEdit { media_kind: Some(MediaKind::Music), ..Default::default() }, RND).unwrap();
+    assert_eq!(album_of(&f.ipod, ep2.pid), (music_album, music_n + 1));
+    assert_eq!(album_of(&f.ipod, ep1.pid), (pod_album, 1));
+    healthy(&f.ipod);
+    // El último episodio pasa a música: su álbum desaparece.
+    f.ipod.edit_track(ep1.pid as u64, &TrackEdit { media_kind: Some(MediaKind::Music), ..Default::default() }, RND).unwrap();
+    assert_eq!(album_of(&f.ipod, ep1.pid), (music_album, music_n + 2));
+    let left: i64 = library(&f.ipod).query_row("SELECT COUNT(*) FROM album WHERE pid = ?", [pod_album], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0);
+    healthy(&f.ipod);
+    // Y una canción sola en su álbum que pasa a podcast se queda en él.
+    let solo = f.ipod.add_track(&aac, &TrackInfo { album: Some("Álbum solitario".into()), ..info.clone() }, RND).unwrap();
+    let (solo_album, _) = album_of(&f.ipod, solo.pid);
+    f.ipod.edit_track(solo.pid as u64, &TrackEdit { media_kind: Some(MediaKind::Podcast), ..Default::default() }, RND).unwrap();
+    assert_eq!(album_of(&f.ipod, solo.pid), (solo_album, 1));
+    healthy(&f.ipod);
+}
+
 #[test]
 fn desde_c() {
     let (Some(f), Some(aac)) = (fixture("c"), audio("sleep_away.m4a")) else { return };

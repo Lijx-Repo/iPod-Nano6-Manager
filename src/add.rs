@@ -247,6 +247,7 @@ impl Ipod {
             &mut db,
             info.album.as_deref().unwrap_or(""),
             info.effective_album_artist().unwrap_or(""),
+            info.media_kind == MediaKind::Podcast,
             track_pid,
             &mut new_id,
             &mut || new_pid(&mut pids_used),
@@ -645,17 +646,37 @@ pub(crate) struct AlbumArtist {
 /// Busca el álbum (por nombre y artista de álbum) y el artista de álbum en iTunesCDB, y crea
 /// los que falten clonando el primero de su lista. `track_pid` queda como canción de la
 /// portada del álbum nuevo (mhia 0x20).
+///
+/// Los podcasts no comparten álbum con la música: el iPod cuenta como episodios todas las
+/// pistas del álbum del podcast. Un álbum sólo sirve si sus demás pistas (sin contar
+/// `track_pid`) son, igual que ésta, podcasts (`podcast`) o no.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn find_or_create_album_artist(
     db: &mut DbFile,
     album_name: &str,
     album_artist: &str,
+    podcast: bool,
     track_pid: u64,
     new_id: &mut dyn FnMut() -> u32,
     new_pid: &mut dyn FnMut() -> u64,
 ) -> Result<AlbumArtist> {
+    let podcast_code = MediaKind::Podcast.code();
+    // Álbumes con pistas del otro tipo.
+    let mixed: std::collections::HashSet<u32> = dataset_list(db, 1)
+        .map(|l| {
+            l.iter()
+                .filter(|t| hu64(t, 0x70) != track_pid && (hu32(t, 0xD0) == podcast_code) != podcast)
+                .map(|t| hu32(t, 0x120))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut album = dataset_list(db, 4).and_then(|l| {
         l.iter()
-            .find(|a| child_text(a, 200).as_deref() == Some(album_name) && child_text(a, 201).as_deref() == Some(album_artist))
+            .find(|a| {
+                child_text(a, 200).as_deref() == Some(album_name)
+                    && child_text(a, 201).as_deref() == Some(album_artist)
+                    && !mixed.contains(&hu32(a, 0x10))
+            })
             .map(|a| (hu32(a, 0x10), hu64(a, 0x14)))
     });
     let mut artist = dataset_list(db, 8).and_then(|l| {

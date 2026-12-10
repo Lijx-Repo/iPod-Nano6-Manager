@@ -170,7 +170,11 @@ impl Ipod {
         }
 
         // --- álbum y artista de álbum ---
-        let album_changed = after.album != before.album || after.effective_album_artist() != before.effective_album_artist();
+        let is_podcast = |k: MediaKind| k == MediaKind::Podcast;
+        // Pasar a podcast o dejar de serlo también cambia de álbum (ver find_or_create_album_artist).
+        let mut album_changed = after.album != before.album
+            || after.effective_album_artist() != before.effective_album_artist()
+            || is_podcast(after.media_kind) != is_podcast(before.media_kind);
         let (mut album_id, mut artist_id) = (old_album_id, old_artist_id);
         let mut aa = None;
         if album_changed {
@@ -195,6 +199,7 @@ impl Ipod {
                 &mut db,
                 after.album.as_deref().unwrap_or(""),
                 after.effective_album_artist(),
+                is_podcast(after.media_kind),
                 dbid,
                 &mut || {
                     next_id += 1;
@@ -209,7 +214,12 @@ impl Ipod {
             )?;
             album_id = r.album.map(|a| a.0).unwrap_or(0);
             artist_id = r.artist.map(|a| a.0).unwrap_or(0);
-            aa = Some(r);
+            if album_id == old_album_id && artist_id == old_artist_id {
+                // Sigue en el mismo álbum (p. ej. era la única pista y cambió de tipo).
+                album_changed = false;
+            } else {
+                aa = Some(r);
+            }
         }
 
         // --- portada ---
