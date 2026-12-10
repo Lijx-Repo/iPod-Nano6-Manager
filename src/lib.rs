@@ -14,6 +14,7 @@ pub mod device;
 pub mod hashab;
 pub mod itunesdb;
 pub mod library;
+pub mod remove;
 pub mod sysinfo;
 pub mod tree;
 pub mod writer;

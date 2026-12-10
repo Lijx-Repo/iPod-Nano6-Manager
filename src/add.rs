@@ -26,7 +26,7 @@ pub struct AddedTrack {
     pub location: String,
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
 }
 
@@ -44,10 +44,10 @@ fn sort_key(s: &str) -> String {
 
 // ---------- utilidades del árbol ----------
 
-fn hu32(c: &Chunk, off: usize) -> u32 {
+pub(crate) fn hu32(c: &Chunk, off: usize) -> u32 {
     c.header_u32(off).unwrap_or(0)
 }
-fn hu64(c: &Chunk, off: usize) -> u64 {
+pub(crate) fn hu64(c: &Chunk, off: usize) -> u64 {
     c.header.get(off..off + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).unwrap_or(0)
 }
 fn set_u8(c: &mut Chunk, off: usize, v: u8) {
@@ -69,7 +69,7 @@ fn set_u64(c: &mut Chunk, off: usize, v: u64) {
     }
 }
 
-fn mhod_type(c: &Chunk) -> u32 {
+pub(crate) fn mhod_type(c: &Chunk) -> u32 {
     hu32(c, 12)
 }
 
@@ -89,7 +89,7 @@ fn mhod_string(kind: u32, s: &str) -> Chunk {
     Chunk { tag: *b"mhod", header, body: Body::Leaf(data) }
 }
 
-fn mhod_text(c: &Chunk) -> Option<String> {
+pub(crate) fn mhod_text(c: &Chunk) -> Option<String> {
     let Body::Leaf(d) = &c.body else { return None };
     if d.len() < 16 {
         return None;
@@ -103,12 +103,12 @@ fn mhod_text(c: &Chunk) -> Option<String> {
     Some(String::from_utf16_lossy(&u))
 }
 
-fn child_text(c: &Chunk, kind: u32) -> Option<String> {
+pub(crate) fn child_text(c: &Chunk, kind: u32) -> Option<String> {
     c.children().iter().find(|m| &m.tag == b"mhod" && mhod_type(m) == kind).and_then(mhod_text)
 }
 
 /// Lista (mhlt/mhlp/…) del primer mhsd del tipo dado.
-fn dataset_list(db: &mut DbFile, kind: u32) -> Option<&mut Vec<Chunk>> {
+pub(crate) fn dataset_list(db: &mut DbFile, kind: u32) -> Option<&mut Vec<Chunk>> {
     let sd = db.datasets.iter_mut().find(|d| hu32(d, 12) == kind)?;
     let list = sd.children_mut()?.first_mut()?;
     list.children_mut()

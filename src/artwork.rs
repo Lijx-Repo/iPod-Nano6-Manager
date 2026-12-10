@@ -212,6 +212,70 @@ impl ArtworkDb {
         Ok(None)
     }
 
+    /// Cambia la canción de referencia (dbid, mhii 0x14) de una imagen.
+    pub fn set_image_owner(&mut self, id: u32, dbid: u64) {
+        if let Some(m) = self.list_mut(1).and_then(|l| l.iter_mut().find(|m| m.header_u32(0x10) == Some(id))) {
+            if m.header.len() >= 0x1C {
+                m.header[0x14..0x1C].copy_from_slice(&dbid.to_le_bytes());
+            }
+        }
+    }
+
+    /// Canción de referencia (dbid) de una imagen.
+    pub fn image_owner(&self, id: u32) -> Option<u64> {
+        let m = self.images().iter().find(|m| m.header_u32(0x10) == Some(id))?;
+        Some(u64::from_le_bytes(m.header.get(0x14..0x1C)?.try_into().ok()?))
+    }
+
+    /// Quita una imagen y compacta los .ithmb: cada archivo se reescribe sólo con las
+    /// imágenes que quedan, en el mismo orden, y se actualizan sus offsets.
+    /// No guarda ArtworkDB: hay que llamar a `to_bytes` y escribirlo después.
+    pub fn remove_image(&mut self, artwork_dir: &Path, id: u32) -> Result<()> {
+        let list = self.list_mut(1).ok_or_else(|| Error::Format("ArtworkDB sin lista de imágenes".into()))?;
+        let pos = list
+            .iter()
+            .position(|m| m.header_u32(0x10) == Some(id))
+            .ok_or_else(|| Error::NotFound(format!("imagen {id}")))?;
+        let removed = list.remove(pos);
+
+        // Archivos afectados: los de la imagen quitada y los de todas las que quedan.
+        let mut files: Vec<String> = removed.children().iter().filter_map(mhni_of).filter_map(mhni_file).collect();
+        let mut old: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+        let mut new: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+        for m in list.iter() {
+            files.extend(m.children().iter().filter_map(mhni_of).filter_map(mhni_file));
+        }
+        files.sort();
+        files.dedup();
+        for f in &files {
+            old.insert(f.clone(), std::fs::read(ithmb_path(artwork_dir, f)).unwrap_or_default());
+            new.insert(f.clone(), Vec::new());
+        }
+
+        for m in list.iter_mut() {
+            for c in m.children_mut().into_iter().flatten() {
+                let Some(file) = mhni_of(c).and_then(mhni_file) else { continue };
+                let Body::Leaf(d) = &mut c.body else { continue };
+                let (off, size) = (u32_at(d, 0x14) as usize, u32_at(d, 0x18) as usize);
+                let src = old[&file]
+                    .get(off..off + size)
+                    .ok_or_else(|| Error::Format(format!("imagen {} fuera de {file}", u32_at(d, 0x10))))?;
+                let dst = new.get_mut(&file).unwrap();
+                d[0x14..0x18].copy_from_slice(&(dst.len() as u32).to_le_bytes());
+                dst.extend_from_slice(src);
+            }
+        }
+
+        // Escritura atómica de cada archivo: temporal + renombrar.
+        for (f, data) in &new {
+            let path = ithmb_path(artwork_dir, f);
+            let tmp = path.with_extension("ithmb.tmp");
+            std::fs::write(&tmp, data)?;
+            std::fs::rename(&tmp, &path)?;
+        }
+        Ok(())
+    }
+
     /// Lee una imagen ya guardada (para comprobaciones): (ancho, alto, píxeles RGB565).
     pub fn read_image(&self, artwork_dir: &Path, id: u32, format: u32) -> Result<(u32, u32, Vec<u8>)> {
         let mhii = self
