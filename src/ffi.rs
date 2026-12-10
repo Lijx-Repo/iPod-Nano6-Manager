@@ -283,18 +283,25 @@ pub struct IpodkitTrack {
     pub bitrate_kbps: u32,
     pub sample_rate: u32,
     pub size_bytes: u32,
+    /// Reproducciones (las que lleva el iPod, Dynamic.itdb).
     pub play_count: u32,
     /// 0-100 (20 por estrella).
     pub rating: u32,
-    /// Fechas en segundos Unix; 0 si no hay.
+    /// Fechas en segundos Unix (UTC); 0 si no hay.
     pub time_added: i64,
     pub last_played: i64,
     /// Id de la imagen de portada (0 = sin portada). Ver `ipodkit_track_artwork`.
     pub artwork_id: u32,
+    pub skip_count: u32,
+    /// Reproducciones y saltos hechos en el iPod desde el último `ipodkit_mark_stats_synced`.
+    pub new_plays: u32,
+    pub new_skips: u32,
+    pub last_skipped: i64,
 }
 
 struct OwnedTrack {
     t: Track,
+    st: crate::stats::TrackStats,
     s: [Option<CString>; 10],
 }
 
@@ -303,7 +310,9 @@ pub struct IpodkitTracks {
     items: Vec<OwnedTrack>,
 }
 
-fn owned_tracks(root: &Path, tracks: Vec<Track>) -> Box<IpodkitTracks> {
+fn owned_tracks(ipod: &Ipod, tracks: Vec<Track>) -> R<Box<IpodkitTracks>> {
+    let root = &ipod.root;
+    let stats = ipod.stats()?;
     let items = tracks
         .into_iter()
         .map(|t| {
@@ -325,10 +334,11 @@ fn owned_tracks(root: &Path, tracks: Vec<Track>) -> Box<IpodkitTracks> {
                 st(2),
                 opt_cstring(file.as_deref()),
             ];
-            OwnedTrack { t, s }
+            let st = stats.get(&t.dbid).copied().unwrap_or_default();
+            OwnedTrack { t, st, s }
         })
         .collect();
-    Box::new(IpodkitTracks { items })
+    Ok(Box::new(IpodkitTracks { items }))
 }
 
 /// Todas las canciones del iPod, en el orden de la base de datos.
@@ -339,7 +349,7 @@ pub unsafe extern "C" fn ipodkit_list_tracks(ipod: *const Ipod, out: *mut *mut I
             return Err(Fail::Arg("out es NULL".into()));
         }
         let ipod = handle(ipod, "ipod")?;
-        out.write(Box::into_raw(owned_tracks(&ipod.root, ipod.database()?.tracks)));
+        out.write(Box::into_raw(owned_tracks(ipod, ipod.database()?.tracks)?));
         Ok(())
     })
 }
@@ -353,7 +363,7 @@ pub unsafe extern "C" fn ipodkit_find_tracks(ipod: *const Ipod, query: *const c_
         }
         let ipod = handle(ipod, "ipod")?;
         let found = ipod.find_tracks(text(query, "query")?)?;
-        out.write(Box::into_raw(owned_tracks(&ipod.root, found)));
+        out.write(Box::into_raw(owned_tracks(ipod, found)?));
         Ok(())
     })
 }
@@ -376,7 +386,7 @@ pub unsafe extern "C" fn ipodkit_tracks_get(list: *const IpodkitTracks, index: u
             .items
             .get(index)
             .ok_or_else(|| Fail::Arg(format!("índice {index} fuera de la lista ({} canciones)", l.items.len())))?;
-        let (t, s) = (&o.t, &o.s);
+        let (t, s, st) = (&o.t, &o.s, &o.st);
         out.write(IpodkitTrack {
             id: t.id,
             dbid: t.dbid,
@@ -399,11 +409,15 @@ pub unsafe extern "C" fn ipodkit_tracks_get(list: *const IpodkitTracks, index: u
             bitrate_kbps: t.bitrate,
             sample_rate: t.samplerate,
             size_bytes: t.size,
-            play_count: t.play_count,
-            rating: t.rating as u32,
+            play_count: st.play_count,
+            rating: st.rating as u32,
             time_added: mac_to_unix(t.time_added).unwrap_or(0),
-            last_played: mac_to_unix(t.last_played).unwrap_or(0),
+            last_played: st.last_played.unwrap_or(0),
             artwork_id: t.artwork_id,
+            skip_count: st.skip_count,
+            new_plays: st.new_plays,
+            new_skips: st.new_skips,
+            last_skipped: st.last_skipped.unwrap_or(0),
         });
         Ok(())
     })
@@ -555,6 +569,39 @@ pub unsafe extern "C" fn ipodkit_edit_track(ipod: *const Ipod, dbid: u64, edit: 
 pub unsafe extern "C" fn ipodkit_remove_track(ipod: *const Ipod, dbid: u64) -> c_int {
     guard(|| {
         handle(ipod, "ipod")?.remove_track(dbid, &LIBGPOD_RND)?;
+        Ok(())
+    })
+}
+
+// ---------------------------------------------------------------- valoraciones y reproducciones
+
+/// Pone la valoración: 0 (sin valorar), 20, 40, 60, 80 o 100 (cinco estrellas).
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_set_rating(ipod: *const Ipod, dbid: u64, rating: u32) -> c_int {
+    guard(|| {
+        let r = u8::try_from(rating).map_err(|_| Fail::Arg(format!("valoración {rating} fuera de 0-100")))?;
+        handle(ipod, "ipod")?.set_rating(dbid, r, &LIBGPOD_RND)?;
+        Ok(())
+    })
+}
+
+/// Fija reproducciones y saltos (p. ej. 0 para reiniciarlos); quedan como referencia, con
+/// `new_plays` y `new_skips` a 0.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_set_play_counts(ipod: *const Ipod, dbid: u64, plays: u32, skips: u32) -> c_int {
+    guard(|| {
+        handle(ipod, "ipod")?.set_play_counts(dbid, plays, skips, &LIBGPOD_RND)?;
+        Ok(())
+    })
+}
+
+/// Da por recogidas las reproducciones y saltos nuevos de todas las canciones (como iTunes
+/// al sincronizar). `out_count` (puede ser NULL) recibe cuántas canciones tenían alguno.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_mark_stats_synced(ipod: *const Ipod, out_count: *mut usize) -> c_int {
+    guard(|| {
+        let n = handle(ipod, "ipod")?.mark_stats_synced()?;
+        put(out_count, n);
         Ok(())
     })
 }

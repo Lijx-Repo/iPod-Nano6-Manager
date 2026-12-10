@@ -122,11 +122,15 @@ typedef struct ipodkit_track {
     uint32_t bitrate_kbps;
     uint32_t sample_rate;
     uint32_t size_bytes;
-    uint32_t play_count;
+    uint32_t play_count; /* las que lleva el iPod */
     uint32_t rating;     /* 0-100, 20 por estrella */
-    int64_t time_added;  /* segundos Unix; 0 si no hay */
-    int64_t last_played; /* segundos Unix; 0 si no hay */
+    int64_t time_added;  /* segundos Unix (UTC); 0 si no hay */
+    int64_t last_played; /* segundos Unix (UTC); 0 si no hay */
     uint32_t artwork_id; /* 0 = sin portada */
+    uint32_t skip_count;
+    uint32_t new_plays;   /* reproducciones en el iPod desde ipodkit_mark_stats_synced */
+    uint32_t new_skips;   /* saltos en el iPod desde ipodkit_mark_stats_synced */
+    int64_t last_skipped; /* segundos Unix (UTC); 0 si no hay */
 } ipodkit_track;
 
 typedef struct ipodkit_tracks ipodkit_tracks;
@@ -184,6 +188,17 @@ IPODKIT_API int ipodkit_edit_track(const ipodkit_ipod *ipod, uint64_t dbid, cons
 
 /* Quita la canción del iPod: base de datos, listas y archivo de audio. */
 IPODKIT_API int ipodkit_remove_track(const ipodkit_ipod *ipod, uint64_t dbid);
+
+/* ------------------------------------------------------------------ valoraciones y reproducciones */
+
+/* Valoración: 0 (sin valorar), 20, 40, 60, 80 o 100 (cinco estrellas). */
+IPODKIT_API int ipodkit_set_rating(const ipodkit_ipod *ipod, uint64_t dbid, uint32_t rating);
+/* Fija reproducciones y saltos (p. ej. los del PC, o 0 para reiniciar); new_plays y
+ * new_skips quedan a 0. */
+IPODKIT_API int ipodkit_set_play_counts(const ipodkit_ipod *ipod, uint64_t dbid, uint32_t plays, uint32_t skips);
+/* Da por recogidas las reproducciones y saltos nuevos (new_plays/new_skips) de todas las
+ * canciones, como iTunes al sincronizar. out_count puede ser NULL. */
+IPODKIT_API int ipodkit_mark_stats_synced(const ipodkit_ipod *ipod, size_t *out_count);
 
 /* ------------------------------------------------------------------ portadas */
 

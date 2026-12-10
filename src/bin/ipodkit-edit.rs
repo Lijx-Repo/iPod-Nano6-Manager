@@ -7,6 +7,8 @@
 //!     --titulo <t>  --artista <t>  --album <t>  --artista-album <t>  --genero <t>
 //!     --compositor <t>  --comentario <t>  --anio <n>  --pista <n>  --pistas <n>
 //!     --disco <n>  --discos <n>  --portada <imagen>  --sin-portada
+//!     --estrellas <0-5>  --reproducciones <n>  --saltos <n>
+//! Todo se escribe de una vez (en un lote).
 //! Por seguridad, si la raíz es una unidad (p. ej. `F:\`) hay que indicar `--dispositivo`.
 
 use ipodkit::edit::{TrackEdit, TrackTags};
@@ -15,7 +17,15 @@ use std::path::Path;
 
 const USO: &str = "uso: ipodkit-edit [--dispositivo] <raíz del iPod> <canción> [--titulo <t>] [--artista <t>] [--album <t>] \
 [--artista-album <t>] [--genero <t>] [--compositor <t>] [--comentario <t>] [--anio <n>] [--pista <n>] [--pistas <n>] \
-[--disco <n>] [--discos <n>] [--portada <imagen>] [--sin-portada]";
+[--disco <n>] [--discos <n>] [--portada <imagen>] [--sin-portada] [--estrellas <0-5>] [--reproducciones <n>] [--saltos <n>]";
+
+/// Cambios de valoración y reproducciones.
+#[derive(Default)]
+struct Stats {
+    stars: Option<u8>,
+    plays: Option<u32>,
+    skips: Option<u32>,
+}
 
 fn main() {
     if let Err(e) = run() {
@@ -24,10 +34,11 @@ fn main() {
     }
 }
 
-fn parse() -> ipodkit::Result<(bool, String, String, TrackEdit)> {
+fn parse() -> ipodkit::Result<(bool, String, String, TrackEdit, Stats)> {
     let mut device = false;
     let mut pos = Vec::new();
     let mut e = TrackEdit::default();
+    let mut st = Stats::default();
     let mut args = std::env::args().skip(1);
     let bad = |m: String| ipodkit::Error::Format(format!("{m}\n{USO}"));
     while let Some(a) = args.next() {
@@ -49,6 +60,15 @@ fn parse() -> ipodkit::Result<(bool, String, String, TrackEdit)> {
             "--discos" => e.disc_count = Some(num(val()?)?),
             "--portada" => e.artwork = Some(Some(std::fs::read(val()?)?)),
             "--sin-portada" => e.artwork = Some(None),
+            "--estrellas" => {
+                let n = num(val()?)?;
+                if n > 5 {
+                    return Err(bad(format!("--estrellas {n}: de 0 a 5")));
+                }
+                st.stars = Some(n as u8);
+            }
+            "--reproducciones" => st.plays = Some(num(val()?)?),
+            "--saltos" => st.skips = Some(num(val()?)?),
             s if s.starts_with("--") => return Err(bad(format!("opción desconocida {s}"))),
             _ => pos.push(a),
         }
@@ -57,7 +77,37 @@ fn parse() -> ipodkit::Result<(bool, String, String, TrackEdit)> {
         return Err(bad("faltan la raíz del iPod y la canción".into()));
     }
     let song = pos.pop().unwrap();
-    Ok((device, pos.pop().unwrap(), song, e))
+    Ok((device, pos.pop().unwrap(), song, e, st))
+}
+
+/// Fecha y hora locales de unos segundos Unix (UTC).
+fn when(t: Option<i64>) -> String {
+    let Some(t) = t else { return "nunca".into() };
+    let l = ipodkit::localtime::utc_to_local(t);
+    let (days, secs) = (l.div_euclid(86_400), l.rem_euclid(86_400));
+    // Días desde 1970 → fecha civil (algoritmo de Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{d:02}/{m:02}/{y} {:02}:{:02}", secs / 3600, secs / 60 % 60)
+}
+
+fn show_stats(s: &ipodkit::stats::TrackStats) {
+    let stars = (s.rating / 20) as usize;
+    for (k, v) in [
+        ("valoración", format!("{}{}", "★".repeat(stars), "☆".repeat(5 - stars))),
+        ("reproducciones", format!("{} ({} nuevas en el iPod)", s.play_count, s.new_plays)),
+        ("saltos", format!("{} ({} nuevos)", s.skip_count, s.new_skips)),
+        ("última vez", when(s.last_played)),
+    ] {
+        println!("  {:<19}{v}", format!("{k}:"));
+    }
 }
 
 fn show(t: &TrackTags) {
@@ -79,7 +129,7 @@ fn show(t: &TrackTags) {
 }
 
 fn run() -> ipodkit::Result<()> {
-    let (device, root, song, edit) = parse()?;
+    let (device, root, song, edit, stats) = parse()?;
     let root = Path::new(&root);
     let ipod = Ipod::open(root)?;
     let found = ipod.find_tracks(&song)?;
@@ -94,7 +144,7 @@ fn run() -> ipodkit::Result<()> {
             return Err(ipodkit::Error::Format(msg));
         }
     };
-    let nothing = edit.title.is_none()
+    let no_tags = edit.title.is_none()
         && edit.artist.is_none()
         && edit.album.is_none()
         && edit.album_artist.is_none()
@@ -107,9 +157,11 @@ fn run() -> ipodkit::Result<()> {
         && edit.disc_number.is_none()
         && edit.disc_count.is_none()
         && edit.artwork.is_none();
-    if nothing {
+    let no_stats = stats.stars.is_none() && stats.plays.is_none() && stats.skips.is_none();
+    if no_tags && no_stats {
         println!("[{}]", t.id);
         show(&ipod.track_tags(t.dbid)?);
+        show_stats(&ipod.track_stats(t.dbid)?);
         return Ok(());
     }
     if root.parent().is_none() && !device {
@@ -118,13 +170,20 @@ fn run() -> ipodkit::Result<()> {
             root.display()
         )));
     }
-    let r = ipod.edit_track(t.dbid, &edit, &hashab::LIBGPOD_RND)?;
-    if r.before == r.after && edit.artwork.is_none() {
-        println!("Sin cambios");
-        return Ok(());
+    let rnd = &hashab::LIBGPOD_RND;
+    let b = ipod.batch()?;
+    let r = b.edit_track(t.dbid, &edit, rnd)?;
+    if let Some(s) = stats.stars {
+        b.set_rating(t.dbid, s * 20, rnd)?;
     }
+    if stats.plays.is_some() || stats.skips.is_some() {
+        let cur = b.track_stats(t.dbid)?;
+        b.set_play_counts(t.dbid, stats.plays.unwrap_or(cur.play_count), stats.skips.unwrap_or(cur.skip_count), rnd)?;
+    }
+    b.commit()?;
     println!("Editada [{}]:", t.id);
     show(&r.after);
+    show_stats(&ipod.track_stats(t.dbid)?);
     match (r.artwork, &edit.artwork) {
         (Some((id, true)), _) => println!("  portada: reutilizada la imagen {id}"),
         (Some((id, false)), _) => println!("  portada: imagen nueva {id}"),

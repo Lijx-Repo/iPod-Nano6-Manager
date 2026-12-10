@@ -399,7 +399,12 @@ fn mhod_string(m: &[u8]) -> Result<Option<String>> {
     }
 }
 
-/// Convierte una marca de tiempo del iPod (segundos desde 1904) a segundos Unix.
+/// Convierte una fecha de iTunesCDB (hora local, segundos desde 1904) a segundos Unix en UTC.
 pub fn mac_to_unix(t: u32) -> Option<i64> {
-    (t != 0).then(|| t as i64 - MAC_EPOCH_OFFSET)
+    (t != 0).then(|| crate::localtime::local_to_utc(t as i64 - MAC_EPOCH_OFFSET))
+}
+
+/// Segundos Unix en UTC → fecha de iTunesCDB (hora local, segundos desde 1904).
+pub fn unix_to_mac(t: i64) -> u32 {
+    (crate::localtime::utc_to_local(t) + MAC_EPOCH_OFFSET) as u32
 }

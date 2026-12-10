@@ -12,7 +12,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) const MAC_EPOCH: i64 = 2_082_844_800; // 1904 → 1970
 pub(crate) const CF_EPOCH: i64 = 978_307_200; // 1970 → 2001
 const LOCATION_TYPE_FILE: i64 = 0x4649_4C45; // 'FILE'
 
@@ -253,7 +252,7 @@ impl Ipod {
 
         // --- mhit ---
         let mut t = template.clone();
-        let mac_now = (now + MAC_EPOCH) as u32;
+        let mac_now = crate::itunesdb::unix_to_mac(now);
         let sample_count = info.duration_ms as u64 * info.sample_rate as u64 / 1000;
         for (off, v) in [
             (0x10, track_id),

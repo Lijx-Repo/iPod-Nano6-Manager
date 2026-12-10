@@ -11,7 +11,6 @@
 
 use crate::add::{
     dataset_list, hu32, hu64, mhod_string, mhod_type, now_unix, random_u64, set_u32, set_u64, set_u8, sort_key, CF_EPOCH,
-    MAC_EPOCH,
 };
 use crate::tree::{Body, Chunk};
 use crate::writer::{DbFile, HashAbKey};
@@ -97,7 +96,7 @@ fn user_lists(db: &mut DbFile, id: u64) -> Result<Vec<&mut Chunk>> {
 /// Fecha actual en los dos formatos: (Mac 1904 para iTunesCDB, Core Foundation 2001 para SQLite).
 fn now_dates() -> (u32, i64) {
     let now = now_unix();
-    ((now + MAC_EPOCH) as u32, now - CF_EPOCH)
+    (crate::itunesdb::unix_to_mac(now), now - CF_EPOCH)
 }
 
 impl Ipod {
