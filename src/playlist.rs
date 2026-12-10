@@ -7,7 +7,8 @@
 //! - Library.itdb: una fila de `container` (pid = id del mhyp) y sus canciones en
 //!   `item_to_container`, con `physical_order` correlativo desde 0.
 //!
-//! La lista principal y las inteligentes no se pueden modificar con estas funciones.
+//! La lista principal no se puede modificar. Las inteligentes (ver [`crate::smart`]) se
+//! pueden renombrar y borrar, pero sus canciones las deciden sus reglas.
 
 use crate::add::{
     dataset_list, hu32, hu64, mhod_string, mhod_type, now_unix, random_u64, set_u32, set_u64, set_u8, sort_key, CF_EPOCH,
@@ -38,7 +39,7 @@ fn is_master(p: &Chunk) -> bool {
     p.header.get(0x14).is_some_and(|&b| b != 0)
 }
 
-fn is_smart(p: &Chunk) -> bool {
+pub(crate) fn is_smart(p: &Chunk) -> bool {
     p.children().iter().any(|c| &c.tag == b"mhod" && matches!(mhod_type(c), 50 | 51))
 }
 
@@ -71,8 +72,74 @@ pub(crate) fn scan_ids(db: &DbFile) -> (u32, u32) {
     (max_id, max_pos)
 }
 
+/// Fabrica mhips (entradas de lista) para canciones, con ids y posiciones nuevos.
+pub(crate) struct MhipMaker {
+    template: Chunk,
+    track_ids: HashMap<u64, u32>,
+    next_id: u32,
+    next_pos: u32,
+    mac: u32,
+}
+
+impl MhipMaker {
+    pub(crate) fn new(db: &DbFile, mac: u32) -> Result<Self> {
+        // dbid -> id de mhit
+        let track_ids: HashMap<u64, u32> = db
+            .datasets
+            .iter()
+            .filter(|d| d.header_u32(12) == Some(1))
+            .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
+            .map(|t| (hu64(t, 0x70), hu32(t, 0x10)))
+            .collect();
+        // Plantilla de mhip: uno de la lista principal.
+        let template = db
+            .datasets
+            .iter()
+            .filter(|d| PLAYLIST_SETS.contains(&d.header_u32(12).unwrap_or(0)))
+            .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
+            .filter(|p| is_master(p))
+            .find_map(|p| p.children().iter().find(|c| &c.tag == b"mhip").cloned())
+            .ok_or_else(|| Error::Format("la lista principal no tiene canciones que sirvan de modelo".into()))?;
+        let (next_id, next_pos) = scan_ids(db);
+        Ok(MhipMaker { template, track_ids, next_id, next_pos, mac })
+    }
+
+    /// Id de mhit de una canción.
+    pub(crate) fn track_id(&self, dbid: u64) -> Result<u32> {
+        self.track_ids.get(&dbid).copied().ok_or_else(|| Error::NotFound(format!("canción con dbid {dbid:#x}")))
+    }
+
+    pub(crate) fn make(&mut self, dbid: u64) -> Result<Chunk> {
+        let tid = self.track_id(dbid)?;
+        self.next_id += 1;
+        self.next_pos += 1;
+        let mut ip = self.template.clone();
+        set_u32(&mut ip, 0x14, self.next_id);
+        set_u32(&mut ip, 0x18, tid);
+        set_u32(&mut ip, 0x1C, self.mac);
+        set_u64(&mut ip, 0x2C, dbid);
+        set_u64(&mut ip, 0x3C, random_u64());
+        let pos = self.next_pos;
+        for m in ip.children_mut().into_iter().flatten().filter(|m| mhod_type(m) == 100) {
+            if let Body::Leaf(data) = &mut m.body {
+                data[0..4].copy_from_slice(&pos.to_le_bytes());
+            }
+        }
+        Ok(ip)
+    }
+}
+
 /// Copias (una por mhsd 2/3) de una lista normal; error si no existe o no se puede modificar.
 fn user_lists(db: &mut DbFile, id: u64) -> Result<Vec<&mut Chunk>> {
+    let lists = any_lists(db, id)?;
+    if lists.iter().any(|p| is_smart(p)) {
+        return fmt_err("es una lista inteligente: sus canciones las deciden sus reglas");
+    }
+    Ok(lists)
+}
+
+/// Copias (una por mhsd 2/3) de una lista normal o inteligente; error si no existe o es la principal.
+pub(crate) fn any_lists(db: &mut DbFile, id: u64) -> Result<Vec<&mut Chunk>> {
     let mut found = Vec::new();
     for sd in db.datasets.iter_mut().filter(|d| PLAYLIST_SETS.contains(&d.header_u32(12).unwrap_or(0))) {
         for l in sd.children_mut().into_iter().flatten() {
@@ -87,14 +154,11 @@ fn user_lists(db: &mut DbFile, id: u64) -> Result<Vec<&mut Chunk>> {
     if found.iter().any(|p| is_master(p)) {
         return fmt_err("la lista principal no se puede modificar");
     }
-    if found.iter().any(|p| is_smart(p)) {
-        return fmt_err("las listas inteligentes no se pueden modificar");
-    }
     Ok(found)
 }
 
 /// Fecha actual en los dos formatos: (Mac 1904 para iTunesCDB, Core Foundation 2001 para SQLite).
-fn now_dates() -> (u32, i64) {
+pub(crate) fn now_dates() -> (u32, i64) {
     let now = now_unix();
     (crate::itunesdb::unix_to_mac(now), now - CF_EPOCH)
 }
@@ -144,9 +208,21 @@ impl Ipod {
 
     /// Crea una lista vacía y devuelve su id.
     pub fn create_playlist(&self, name: &str, rnd: &[u8; 23]) -> Result<u64> {
+        self.create_list(name, Vec::new(), &[], rnd)
+    }
+
+    /// Crea una lista con mhods adicionales (p. ej. las reglas de una inteligente) y canciones.
+    pub(crate) fn create_list(&self, name: &str, extra: Vec<Chunk>, dbids: &[u64], rnd: &[u8; 23]) -> Result<u64> {
         let name = check_name(name)?;
         let mut db = self.read_db()?;
         let (mac, cf) = now_dates();
+        let mut mhips = Vec::new();
+        if !dbids.is_empty() {
+            let mut maker = MhipMaker::new(&db, mac)?;
+            for &d in dbids {
+                mhips.push(maker.make(d)?);
+            }
+        }
 
         let mut used: HashSet<u64> = HashSet::new();
         for sd in &db.datasets {
@@ -176,6 +252,8 @@ impl Ipod {
             set_u32(&mut p, 0x58, mac); // modificada
             let mut ch = vec![mhod_string(1, name)];
             ch.extend(master.children().iter().filter(|c| &c.tag == b"mhod" && matches!(mhod_type(c), 100 | 102)).cloned());
+            ch.extend(extra.iter().cloned());
+            ch.extend(mhips.iter().cloned());
             p.body = Body::Children(ch);
             lists.push(p);
             created += 1;
@@ -193,6 +271,12 @@ impl Ipod {
                  VALUES (?, 0, ?, ?, ?, 0, 0, 1, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)",
                 params![id as i64, cf, cf, name],
             )?;
+            for (pos, &d) in dbids.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO item_to_container (item_pid, container_pid, physical_order) VALUES (?, ?, ?)",
+                    params![d as i64, id as i64, pos as i64],
+                )?;
+            }
             renumber_names(tx)
         })?;
         // Ajustes de reproducción: iTunes pone una fila por lista y el iPod no muestra las que no la tienen.
@@ -211,7 +295,7 @@ impl Ipod {
         let name = check_name(name)?;
         let mut db = self.read_db()?;
         let (mac, cf) = now_dates();
-        for p in user_lists(&mut db, id)? {
+        for p in any_lists(&mut db, id)? {
             set_u32(p, 0x58, mac);
             let ch = p.children_mut().unwrap();
             match ch.iter_mut().find(|c| &c.tag == b"mhod" && mhod_type(c) == 1) {
@@ -229,7 +313,7 @@ impl Ipod {
     /// Borra una lista (las canciones siguen en el iPod).
     pub fn delete_playlist(&self, id: u64, rnd: &[u8; 23]) -> Result<()> {
         let mut db = self.read_db()?;
-        user_lists(&mut db, id)?; // comprueba que existe y se puede borrar
+        any_lists(&mut db, id)?; // comprueba que existe y se puede borrar
         for kind in PLAYLIST_SETS {
             if let Some(lists) = dataset_list(&mut db, kind) {
                 lists.retain(|p| !(&p.tag == b"mhyp" && hu64(p, 0x1C) == id));
@@ -250,29 +334,10 @@ impl Ipod {
     pub fn add_to_playlist(&self, id: u64, dbids: &[u64], rnd: &[u8; 23]) -> Result<usize> {
         let mut db = self.read_db()?;
         let (mac, cf) = now_dates();
-        // dbid -> id de mhit
-        let track_ids: HashMap<u64, u32> = db
-            .datasets
-            .iter()
-            .filter(|d| d.header_u32(12) == Some(1))
-            .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
-            .map(|t| (hu64(t, 0x70), hu32(t, 0x10)))
-            .collect();
-        for d in dbids {
-            if !track_ids.contains_key(d) {
-                return Err(Error::NotFound(format!("canción con dbid {d:#x}")));
-            }
+        let mut maker = MhipMaker::new(&db, mac)?;
+        for &d in dbids {
+            maker.track_id(d)?;
         }
-        // Plantilla de mhip: uno de la lista principal.
-        let template = db
-            .datasets
-            .iter()
-            .filter(|d| PLAYLIST_SETS.contains(&d.header_u32(12).unwrap_or(0)))
-            .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
-            .filter(|p| is_master(p))
-            .find_map(|p| p.children().iter().find(|c| &c.tag == b"mhip").cloned())
-            .ok_or_else(|| Error::Format("la lista principal no tiene canciones que sirvan de modelo".into()))?;
-        let (mut next_id, mut next_pos) = scan_ids(&db);
 
         let lists = user_lists(&mut db, id)?;
         let present: HashSet<u32> =
@@ -280,24 +345,10 @@ impl Ipod {
         let mut new_dbids = Vec::new();
         let mut mhips = Vec::new();
         for &d in dbids {
-            let tid = track_ids[&d];
-            if present.contains(&tid) || new_dbids.contains(&d) {
+            if present.contains(&maker.track_id(d)?) || new_dbids.contains(&d) {
                 continue;
             }
-            next_id += 1;
-            next_pos += 1;
-            let mut ip = template.clone();
-            set_u32(&mut ip, 0x14, next_id);
-            set_u32(&mut ip, 0x18, tid);
-            set_u32(&mut ip, 0x1C, mac);
-            set_u64(&mut ip, 0x2C, d);
-            set_u64(&mut ip, 0x3C, random_u64());
-            for m in ip.children_mut().into_iter().flatten().filter(|m| mhod_type(m) == 100) {
-                if let Body::Leaf(data) = &mut m.body {
-                    data[0..4].copy_from_slice(&next_pos.to_le_bytes());
-                }
-            }
-            mhips.push(ip);
+            mhips.push(maker.make(d)?);
             new_dbids.push(d);
         }
         if new_dbids.is_empty() {
@@ -358,11 +409,11 @@ impl Ipod {
         Ok(removed)
     }
 
-    fn read_db(&self) -> Result<DbFile> {
+    pub(crate) fn read_db(&self) -> Result<DbFile> {
         DbFile::parse(&std::fs::read(self.itunesdb_path()?)?)
     }
 
-    fn write_db(&self, db: &DbFile, rnd: &[u8; 23]) -> Result<()> {
+    pub(crate) fn write_db(&self, db: &DbFile, rnd: &[u8; 23]) -> Result<()> {
         let uuid = self.hashab_uuid()?;
         std::fs::write(self.itunesdb_path()?, db.to_file(Some(HashAbKey { uuid: &uuid, rnd }))?)?;
         Ok(())
@@ -372,7 +423,7 @@ impl Ipod {
         Ok(Connection::open(self.itlp_dir().join("Dynamic.itdb"))?)
     }
 
-    fn with_library(&self, f: impl FnOnce(&Transaction) -> Result<()>) -> Result<()> {
+    pub(crate) fn with_library(&self, f: impl FnOnce(&Transaction) -> Result<()>) -> Result<()> {
         let mut lib = Connection::open(self.itlp_dir().join("Library.itdb"))?;
         let tx = lib.transaction()?;
         f(&tx)?;

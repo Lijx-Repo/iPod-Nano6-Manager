@@ -823,6 +823,102 @@ pub unsafe extern "C" fn ipodkit_playlist_delete(ipod: *const Ipod, id: u64) -> 
     })
 }
 
+// ---------------------------------------------------------------- listas inteligentes
+
+/// Reglas escritas como texto (sintaxis en `ipodkit::smarttext`).
+unsafe fn smart_rules(
+    ipod: &Ipod,
+    rules: *const *const c_char,
+    count: usize,
+    match_any: bool,
+    limit: *const c_char,
+) -> R<crate::smart::SmartRules> {
+    use crate::smart::{Limit, Match, Rule, SmartRules};
+    if count > 0 && rules.is_null() {
+        return Err(Fail::Arg("rules es NULL".into()));
+    }
+    let resolve = |q: &str| -> crate::Result<u64> { Ok(ipod.find_playlist(q)?.id) };
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let t = text(*rules.add(i), "regla")?;
+        out.push(Rule::parse(t, &resolve)?);
+    }
+    Ok(SmartRules {
+        matching: if match_any { Match::Any } else { Match::All },
+        rules: out,
+        limit: opt_text(limit, "limit")?.map(Limit::parse).transpose()?,
+    })
+}
+
+/// Crea una lista inteligente. `rules`: `count` reglas como texto (p. ej. "artista contiene
+/// Uematsu", "estrellas >= 4", "anadida en-los-ultimos 30 dias"); `match_any`: basta con
+/// una; `limit` (NULL = sin límite), p. ej. "25 canciones mas-escuchadas". `out_id` puede
+/// ser NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_smart_create(
+    ipod: *const Ipod,
+    name: *const c_char,
+    rules: *const *const c_char,
+    count: usize,
+    match_any: bool,
+    limit: *const c_char,
+    out_id: *mut u64,
+) -> c_int {
+    guard(|| {
+        let ipod = handle(ipod, "ipod")?;
+        let r = smart_rules(ipod, rules, count, match_any, limit)?;
+        let id = ipod.create_smart_playlist(text(name, "name")?, &r, &LIBGPOD_RND)?;
+        put(out_id, id);
+        Ok(())
+    })
+}
+
+/// Cambia las reglas de una lista inteligente (mismos argumentos que `ipodkit_smart_create`).
+/// `out_count` (puede ser NULL) recibe cuántas canciones tiene ahora.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_smart_set_rules(
+    ipod: *const Ipod,
+    id: u64,
+    rules: *const *const c_char,
+    count: usize,
+    match_any: bool,
+    limit: *const c_char,
+    out_count: *mut usize,
+) -> c_int {
+    guard(|| {
+        let ipod = handle(ipod, "ipod")?;
+        let r = smart_rules(ipod, rules, count, match_any, limit)?;
+        put(out_count, ipod.set_smart_rules(id, &r, &LIBGPOD_RND)?);
+        Ok(())
+    })
+}
+
+/// Las reglas de una lista inteligente como texto (una por línea). Liberar con
+/// `ipodkit_string_free`.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_smart_describe(ipod: *const Ipod, id: u64, out: *mut *mut c_char) -> c_int {
+    guard(|| {
+        let ipod = handle(ipod, "ipod")?;
+        if out.is_null() {
+            return Err(Fail::Arg("out es NULL".into()));
+        }
+        let names: std::collections::HashMap<u64, String> = ipod.playlists()?.into_iter().map(|p| (p.id, p.name)).collect();
+        let s = ipod.smart_rules(id)?.describe(&|i| names.get(&i).cloned().unwrap_or_else(|| format!("{i:#x}")));
+        out.write(cstring(&s).into_raw());
+        Ok(())
+    })
+}
+
+/// Vuelve a calcular las canciones de todas las listas inteligentes (después de añadir o
+/// quitar canciones, o de escucharlas). `out_lists` (puede ser NULL) recibe cuántas había.
+#[no_mangle]
+pub unsafe extern "C" fn ipodkit_smart_refresh(ipod: *const Ipod, out_lists: *mut usize) -> c_int {
+    guard(|| {
+        put(out_lists, handle(ipod, "ipod")?.refresh_smart_playlists(&LIBGPOD_RND)?.len());
+        Ok(())
+    })
+}
+
 unsafe fn ids<'a>(dbids: *const u64, count: usize) -> R<&'a [u64]> {
     if count == 0 {
         Ok(&[])

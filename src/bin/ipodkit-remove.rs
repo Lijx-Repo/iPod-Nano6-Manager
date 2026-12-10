@@ -55,6 +55,7 @@ fn main() {
                 }
             }
         }
+        batch.refresh_smart_playlists(&hashab::LIBGPOD_RND)?;
         batch.commit()?;
         let v = ipod.verify_hashab()?;
         println!("Canciones: {}", ipod.database()?.tracks.len());

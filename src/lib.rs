@@ -22,6 +22,8 @@ pub mod ffi;
 pub mod playlist;
 pub mod remove;
 pub mod volume;
+pub mod smart;
+pub mod smarttext;
 pub mod stats;
 pub mod sysinfo;
 pub mod tree;

@@ -97,7 +97,11 @@ fn main() {
                 None => {}
             }
         }
+        let smart = batch.refresh_smart_playlists(&hashab::LIBGPOD_RND)?;
         batch.commit()?;
+        if !smart.is_empty() {
+            println!("Listas inteligentes recalculadas: {}", smart.len());
+        }
         let v = ipod.verify_hashab()?;
         println!("Canciones: {}", ipod.database()?.tracks.len());
         println!("Firmas: .cbk {} / iTunesCDB {}", ok(v.cbk_ok), ok(v.itunesdb_ok));

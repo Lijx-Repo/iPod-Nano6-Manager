@@ -200,6 +200,7 @@ fn run() -> ipodkit::Result<()> {
         let cur = b.track_stats(t.dbid)?;
         b.set_play_counts(t.dbid, stats.plays.unwrap_or(cur.play_count), stats.skips.unwrap_or(cur.skip_count), rnd)?;
     }
+    b.refresh_smart_playlists(rnd)?;
     b.commit()?;
     println!("Editada [{}]:", t.id);
     show(&r.after);

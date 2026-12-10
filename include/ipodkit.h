@@ -233,7 +233,7 @@ typedef struct ipodkit_playlist {
     uint64_t id;
     const char *name;
     bool is_master; /* la lista principal (toda la biblioteca): no se puede modificar */
-    bool is_smart;  /* lista inteligente: no se puede modificar */
+    bool is_smart;  /* lista inteligente: sus canciones las deciden sus reglas */
     size_t track_count;
     const uint64_t *tracks; /* track_count dbid, en orden (NULL si está vacía) */
 } ipodkit_playlist;
@@ -255,6 +255,31 @@ IPODKIT_API int ipodkit_playlist_add_tracks(const ipodkit_ipod *ipod, uint64_t i
                                             size_t count, size_t *out_added);
 IPODKIT_API int ipodkit_playlist_remove_tracks(const ipodkit_ipod *ipod, uint64_t id, const uint64_t *dbids,
                                                size_t count, size_t *out_removed);
+
+/* ------------------------------------------------------------------ listas inteligentes
+ * Reglas escritas como texto ("<campo> <operación> <valor>", sin importar mayúsculas ni tildes):
+ *   texto:   titulo album artista artista-album genero compositor comentario clase
+ *            es | no-es | contiene | no-contiene | empieza | no-empieza | termina | no-termina
+ *   números: anio pista disco bitrate frecuencia tamano(MB) bytes duracion(s) duracion-ms
+ *            reproducciones saltos estrellas(0-5) valoracion(0-100)
+ *            = | != | > | >= | < | <= | entre A y B | fuera-de A y B
+ *   fechas:  anadida modificada escuchada saltada
+ *            en-los-ultimos N dias|semanas|meses | no-en-los-ultimos ... |
+ *            antes AAAA-MM-DD | despues AAAA-MM-DD | entre F y F | fuera-de F y F
+ *   otras:   recopilatorio | no-recopilatorio | tipo es|no-es musica,audiolibro,podcast |
+ *            en-lista <lista> | no-en-lista <lista>
+ * Límite: "N canciones|minutos|horas|mb|gb [orden]", orden: azar titulo album artista genero
+ *   recientes antiguas mas-escuchadas menos-escuchadas escuchadas-hace-poco
+ *   escuchadas-hace-mucho mejor-valoradas peor-valoradas.
+ * Las canciones se calculan al crear o cambiar la lista; ipodkit_smart_refresh las recalcula. */
+
+IPODKIT_API int ipodkit_smart_create(const ipodkit_ipod *ipod, const char *name, const char *const *rules, size_t count,
+                                     bool match_any, const char *limit, uint64_t *out_id);
+IPODKIT_API int ipodkit_smart_set_rules(const ipodkit_ipod *ipod, uint64_t id, const char *const *rules, size_t count,
+                                        bool match_any, const char *limit, size_t *out_count);
+/* Reglas como texto, una por línea. Liberar con ipodkit_string_free. */
+IPODKIT_API int ipodkit_smart_describe(const ipodkit_ipod *ipod, uint64_t id, char **out);
+IPODKIT_API int ipodkit_smart_refresh(const ipodkit_ipod *ipod, size_t *out_lists);
 
 /* ------------------------------------------------------------------ revisar y reparar */
 
