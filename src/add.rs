@@ -12,8 +12,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAC_EPOCH: i64 = 2_082_844_800; // 1904 → 1970
-const CF_EPOCH: i64 = 978_307_200; // 1970 → 2001
+pub(crate) const MAC_EPOCH: i64 = 2_082_844_800; // 1904 → 1970
+pub(crate) const CF_EPOCH: i64 = 978_307_200; // 1970 → 2001
 const LOCATION_TYPE_FILE: i64 = 0x4649_4C45; // 'FILE'
 
 #[derive(Debug, Clone)]
@@ -30,7 +30,7 @@ pub(crate) fn now_unix() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
 }
 
-fn random_u64() -> u64 {
+pub(crate) fn random_u64() -> u64 {
     let mut b = [0u8; 8];
     getrandom::getrandom(&mut b).expect("generador aleatorio del sistema");
     u64::from_le_bytes(b)
@@ -38,7 +38,7 @@ fn random_u64() -> u64 {
 
 /// Clave de ordenación sencilla. iTunes usa una ordenación propia; para las
 /// entradas existentes se respeta su orden y sólo se decide dónde va la nueva.
-fn sort_key(s: &str) -> String {
+pub(crate) fn sort_key(s: &str) -> String {
     s.to_lowercase()
 }
 
@@ -50,7 +50,7 @@ pub(crate) fn hu32(c: &Chunk, off: usize) -> u32 {
 pub(crate) fn hu64(c: &Chunk, off: usize) -> u64 {
     c.header.get(off..off + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).unwrap_or(0)
 }
-fn set_u8(c: &mut Chunk, off: usize, v: u8) {
+pub(crate) fn set_u8(c: &mut Chunk, off: usize, v: u8) {
     if off < c.header.len() {
         c.header[off] = v;
     }
@@ -60,10 +60,10 @@ fn set_u16(c: &mut Chunk, off: usize, v: u16) {
         c.header[off..off + 2].copy_from_slice(&v.to_le_bytes());
     }
 }
-fn set_u32(c: &mut Chunk, off: usize, v: u32) {
+pub(crate) fn set_u32(c: &mut Chunk, off: usize, v: u32) {
     c.set_header_u32(off, v);
 }
-fn set_u64(c: &mut Chunk, off: usize, v: u64) {
+pub(crate) fn set_u64(c: &mut Chunk, off: usize, v: u64) {
     if off + 8 <= c.header.len() {
         c.header[off..off + 8].copy_from_slice(&v.to_le_bytes());
     }
@@ -74,7 +74,7 @@ pub(crate) fn mhod_type(c: &Chunk) -> u32 {
 }
 
 /// mhod de texto (UTF-16LE), con la misma subcabecera que escribe iTunes.
-fn mhod_string(kind: u32, s: &str) -> Chunk {
+pub(crate) fn mhod_string(kind: u32, s: &str) -> Chunk {
     let utf16: Vec<u8> = s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
     let mut header = vec![0u8; 24];
     header[..4].copy_from_slice(b"mhod");

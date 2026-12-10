@@ -3,13 +3,13 @@
 //! Estructura (todo little-endian), cada bloque empieza por una etiqueta de 4 letras:
 //! ```text
 //! mhbd                       cabecera de la base de datos
-//! â””â”€ mhsd (tipo N)           conjunto de datos
-//!    â”œâ”€ mhlt â†’ mhit*         canciones  (cada mhit lleva mhod* con textos)
-//!    â”œâ”€ mhlp â†’ mhyp*         listas     (cada mhyp lleva mhod* y mhip*)
-//!    â”œâ”€ mhla â†’ mhia*         Ã¡lbumes
-//!    â””â”€ mhli â†’ mhii*         artistas
+//! └─ mhsd (tipo N)           conjunto de datos
+//!    ├─ mhlt → mhit*         canciones  (cada mhit lleva mhod* con textos)
+//!    ├─ mhlp → mhyp*         listas     (cada mhyp lleva mhod* y mhip*)
+//!    ├─ mhla → mhia*         álbumes
+//!    └─ mhli → mhii*         artistas
 //! ```
-//! En `iTunesCDB` todo lo que va tras la cabecera mhbd estÃ¡ comprimido con zlib.
+//! En `iTunesCDB` todo lo que va tras la cabecera mhbd está comprimido con zlib.
 
 use crate::bytes::{tag_str, Reader};
 use crate::{fmt_err, Result};
@@ -18,17 +18,17 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
-/// Segundos entre 1904-01-01 (Ã©poca de Mac) y 1970-01-01.
+/// Segundos entre 1904-01-01 (época de Mac) y 1970-01-01.
 pub const MAC_EPOCH_OFFSET: i64 = 2_082_844_800;
 
-/// Offset y tamaÃ±o del hashAB dentro de la cabecera mhbd.
+/// Offset y tamaño del hashAB dentro de la cabecera mhbd.
 pub const MHBD_HASHAB_OFFSET: usize = 0xAB;
 pub const HASHAB_LEN: usize = 57;
 
 #[derive(Debug, Clone)]
 pub struct Database {
     pub header: DbHeader,
-    /// true si venÃ­a de un iTunesCDB (cuerpo comprimido).
+    /// true si venía de un iTunesCDB (cuerpo comprimido).
     pub compressed: bool,
     pub tracks: Vec<Track>,
     pub playlists: Vec<Playlist>,
@@ -37,7 +37,7 @@ pub struct Database {
     pub smart_playlists: Vec<Playlist>,
     pub albums: Vec<Album>,
     pub artists: Vec<Artist>,
-    /// Tipos de mhsd presentes y su tamaÃ±o, incluidos los que no se interpretan.
+    /// Tipos de mhsd presentes y su tamaño, incluidos los que no se interpretan.
     pub datasets: Vec<(u32, usize)>,
 }
 
@@ -77,7 +77,7 @@ pub struct Track {
     pub time_modified: u32,
     pub last_played: u32,
     pub media_type: u32,
-    /// Textos por tipo de mhod (1 tÃ­tulo, 2 ruta, 3 Ã¡lbum, 4 artista, 5 gÃ©neroâ€¦).
+    /// Textos por tipo de mhod (1 título, 2 ruta, 3 álbum, 4 artista, 5 género…).
     pub strings: BTreeMap<u32, String>,
 }
 
@@ -211,7 +211,7 @@ impl Database {
             let sd_total = b.u32(off + 8)? as usize;
             let sd_type = b.u32(off + 12)?;
             if sd_total < sd_hlen {
-                return fmt_err(format!("mhsd en {off:#x} con tamaÃ±o {sd_total} menor que su cabecera"));
+                return fmt_err(format!("mhsd en {off:#x} con tamaño {sd_total} menor que su cabecera"));
             }
             let content = b.slice(off + sd_hlen, sd_total - sd_hlen)?;
             db.datasets.push((sd_type, sd_total));
@@ -274,7 +274,7 @@ impl Database {
                     });
                 }
             }
-            _ => {} // tipos aÃºn no interpretados: quedan registrados en `datasets`
+            _ => {} // tipos aún no interpretados: quedan registrados en `datasets`
         }
         Ok(())
     }
@@ -328,7 +328,7 @@ fn parse_mhyp(it: &[u8]) -> Result<Playlist> {
         let tag = r.tag(off)?;
         let clen = r.u32(off + 8)? as usize;
         if clen == 0 {
-            return fmt_err(format!("bloque '{}' de tamaÃ±o 0", tag_str(&tag)));
+            return fmt_err(format!("bloque '{}' de tamaño 0", tag_str(&tag)));
         }
         let chunk = r.slice(off, clen)?;
         match &tag {
@@ -381,7 +381,7 @@ fn mhod_string(m: &[u8]) -> Result<Option<String>> {
         // URLs de podcast: UTF-8 sin subcabecera.
         15 | 16 => Ok(Some(String::from_utf8_lossy(r.slice(h, total - h)?).into_owned())),
         1..=14 | 17..=49 | 200..=299 | 300..=399 => {
-            // Subcabecera: codificaciÃ³n (1 = UTF-16LE, 2 = UTF-8), longitud, 2 campos, texto.
+            // Subcabecera: codificación (1 = UTF-16LE, 2 = UTF-8), longitud, 2 campos, texto.
             let enc = r.u32(h)?;
             let len = r.u32(h + 4)? as usize;
             let bytes = r.slice(h + 16, len)?;
