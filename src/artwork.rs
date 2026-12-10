@@ -17,6 +17,9 @@ use image::RgbImage;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Distancia máxima (media por canal, 0–255) para considerar que dos portadas son la misma.
+pub const MATCH_THRESHOLD: f64 = 20.0;
+
 /// Un formato de imagen del iPod.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Format {
@@ -176,6 +179,39 @@ impl ArtworkDb {
         Ok(id)
     }
 
+    /// Busca una imagen ya guardada que sea la misma que `source`, como hace iTunes para
+    /// que las canciones compartan portada:
+    /// 1. mismo tamaño original (iTunes lo guarda en mhii 0x30 como tamaño + 1);
+    /// 2. confirmación visual en el formato más pequeño, con margen porque iTunes reduce
+    ///    las imágenes con otro algoritmo (misma portada ≈ 10, distintas ≳ 36 en pruebas reales).
+    ///
+    /// `prefer`: ids que se prueban primero (p. ej. los de otras canciones del mismo álbum).
+    pub fn find_existing(&self, artwork_dir: &Path, source: &[u8], prefer: &[u32]) -> Result<Option<u32>> {
+        let size_tag = source.len() as u32 + 1;
+        let mut candidates: Vec<u32> = self
+            .images()
+            .iter()
+            .filter(|m| m.header_u32(0x30) == Some(size_tag))
+            .filter_map(|m| m.header_u32(0x10))
+            .collect();
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        candidates.sort_by_key(|id| !prefer.contains(id));
+
+        let formats = self.formats()?;
+        let small = formats.iter().min_by_key(|f| f.image_size).ok_or_else(|| Error::Format("sin formatos".into()))?;
+        let img = image::load_from_memory(source).map_err(|e| Error::Format(format!("imagen no válida: {e}")))?;
+        let ours = render_rgb565(&img, small.width, small.height);
+        for id in candidates {
+            let (_, _, px) = self.read_image(artwork_dir, id, small.id)?;
+            if rgb565_distance(&ours, &px) < MATCH_THRESHOLD {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
     /// Lee una imagen ya guardada (para comprobaciones): (ancho, alto, píxeles RGB565).
     pub fn read_image(&self, artwork_dir: &Path, id: u32, format: u32) -> Result<(u32, u32, Vec<u8>)> {
         let mhii = self
@@ -195,6 +231,20 @@ impl ArtworkDb {
         let px = file.get(off..off + size).ok_or_else(|| Error::Format("imagen fuera del .ithmb".into()))?;
         Ok((w, h, px.to_vec()))
     }
+}
+
+/// Diferencia media por canal (0–255) entre dos imágenes RGB565 del mismo tamaño.
+pub fn rgb565_distance(a: &[u8], b: &[u8]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return f64::MAX;
+    }
+    let ch = |v: u16| [((v >> 11) * 255 / 31) as i32, (((v >> 5) & 63) * 255 / 63) as i32, ((v & 31) * 255 / 31) as i32];
+    let mut sum = 0u64;
+    for (x, y) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
+        let (p, q) = (ch(u16::from_le_bytes([x[0], x[1]])), ch(u16::from_le_bytes([y[0], y[1]])));
+        sum += (0..3).map(|i| (p[i] - q[i]).unsigned_abs() as u64).sum::<u64>();
+    }
+    sum as f64 / (a.len() / 2 * 3) as f64
 }
 
 fn ithmb_path(dir: &Path, file: &str) -> PathBuf {

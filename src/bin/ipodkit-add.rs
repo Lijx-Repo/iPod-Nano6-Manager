@@ -61,6 +61,11 @@ fn main() {
                 info.album.as_deref().unwrap_or("?"),
                 added.location
             );
+            match added.artwork {
+                Some((id, true)) => println!("  portada: reutilizada la imagen {id}"),
+                Some((id, false)) => println!("  portada: imagen nueva {id}"),
+                None => {}
+            }
         }
         let v = ipod.verify_hashab()?;
         println!("Canciones: {}", ipod.database()?.tracks.len());

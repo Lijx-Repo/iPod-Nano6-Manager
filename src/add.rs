@@ -20,6 +20,8 @@ const LOCATION_TYPE_FILE: i64 = 0x4649_4C45; // 'FILE'
 pub struct AddedTrack {
     pub id: u32,
     pub pid: i64,
+    /// Imagen de portada asignada y si se ha reutilizado una existente.
+    pub artwork: Option<(u32, bool)>,
     /// Ruta relativa a `iPod_Control/Music`, p. ej. `F03/QWER.mp3`.
     pub location: String,
 }
@@ -192,12 +194,29 @@ impl Ipod {
 
         // --- carátula (si hay imagen y el iPod tiene ArtworkDB) ---
         let artdb_path = self.artwork_dir().join("ArtworkDB");
-        let mut artwork: Option<(crate::artwork::ArtworkDb, u32, u32)> = None; // (db, id, tamaño original)
+        // (ArtworkDB modificada si la imagen es nueva, id de imagen, tamaño original)
+        let mut artwork: Option<(Option<crate::artwork::ArtworkDb>, u32, u32)> = None;
         if let Some(src) = info.artwork.as_deref() {
             if artdb_path.exists() {
                 let mut art = crate::artwork::ArtworkDb::parse(&std::fs::read(&artdb_path)?)?;
-                let id = art.add_image(&self.artwork_dir(), track_pid, src)?;
-                artwork = Some((art, id, src.len() as u32));
+                // Portadas de otras canciones del mismo álbum: se prueban primero.
+                let album = info.album.as_deref().unwrap_or("");
+                let prefer: Vec<u32> = db
+                    .datasets
+                    .iter()
+                    .filter(|d| hu32(d, 12) == 1)
+                    .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
+                    .filter(|t| !album.is_empty() && child_text(t, 3).as_deref() == Some(album))
+                    .map(|t| hu32(t, 0x160))
+                    .filter(|&id| id != 0)
+                    .collect();
+                artwork = Some(match art.find_existing(&self.artwork_dir(), src, &prefer)? {
+                    Some(id) => (None, id, src.len() as u32),
+                    None => {
+                        let id = art.add_image(&self.artwork_dir(), track_pid, src)?;
+                        (Some(art), id, src.len() as u32)
+                    }
+                });
             }
         }
 
@@ -367,7 +386,7 @@ impl Ipod {
             artwork_id: artwork.as_ref().map(|a| a.1 as i64),
         };
         self.add_track_sqlite(info, &ids, &location, size as i64, now)?;
-        if let Some((art, _, _)) = &artwork {
+        if let Some((Some(art), _, _)) = &artwork {
             std::fs::write(&artdb_path, art.to_bytes())?;
         }
 
@@ -377,7 +396,8 @@ impl Ipod {
         let loc = std::fs::read(itlp.join("Locations.itdb"))?;
         std::fs::write(itlp.join("Locations.itdb.cbk"), cbk::build_hashab(&loc, &uuid, rnd))?;
 
-        Ok(AddedTrack { id: track_id, pid: track_pid as i64, location })
+        let artwork = artwork.as_ref().map(|(db, id, _)| (*id, db.is_none()));
+        Ok(AddedTrack { id: track_id, pid: track_pid as i64, artwork, location })
     }
 
     /// Copia el audio a la carpeta Fxx con menos archivos, con un nombre aleatorio libre.
