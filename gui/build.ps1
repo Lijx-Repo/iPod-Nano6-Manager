@@ -127,7 +127,7 @@ if (Test-Path -LiteralPath $readme) {
 $hash = Get-Sha256 -Path $outputExe
 @(
     'iPod nano 6 Manager'
-    'Version: 1.0.1'
+    'Version: 1.1.0'
     ('Built: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'))
     ('SHA256: ' + $hash)
     ''

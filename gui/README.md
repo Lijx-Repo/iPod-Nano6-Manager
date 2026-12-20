@@ -3,7 +3,7 @@
 原生 Windows WinForms 管理程序，不需要 iTunes、WSL 或 Python。程序内已经嵌入编译好的 Windows x64 后端，首次运行会解压到：
 
 ```text
-%LocalAppData%\iPodNanoManager\backend-1.0.1.0
+%LocalAppData%\iPodNanoManager\backend-1.1.0.0
 ```
 
 ## 启动
@@ -21,12 +21,12 @@ iPod Nano 6 Manager.exe
 - `Locations.itdb.cbk` 与 `iTunesCDB` 的 HashAB 状态
 - 全部曲目列表
 
-## 导入 MP3
+## 导入 MP3 / M4A
 
 方法一：
 
-1. 点击“添加 MP3”。
-2. 选择一个或多个 `.mp3`。
+1. 点击“添加音频”。
+2. 选择一个或多个 `.mp3` 或 `.m4a` 文件。
 3. 确认导入。
 
 方法二：
@@ -37,9 +37,9 @@ iPod Nano 6 Manager.exe
 
 方法三：
 
-把 MP3 文件或文件夹直接拖进窗口。
+把 MP3、M4A 文件或文件夹直接拖进窗口。
 
-每次导入都会在一个批次中更新音频文件、`iTunesCDB`、SQLite 曲库和两处 HashAB 签名。看到“导入完成”后再操作设备。
+每次导入都会在一个批次中更新音频文件、`iTunesCDB`、SQLite 曲库和两处 HashAB 签名。M4A 可以是 AAC 或 Apple Lossless（ALAC）。看到“导入完成”后再操作设备。
 
 当前设备清空后 ArtworkDB 没有可复用的封面模板，因此可能看到：
 
@@ -64,8 +64,8 @@ ArtworkDB has no reference images
 ## 注意事项
 
 - 不要启动 iTunes，否则 Windows 可能重新选择 AppleIPod 驱动。
-- 不要直接把 MP3 拖进 `E:\iPod_Control\Music`；必须通过本程序或已验证的 `ipodkit-add` 导入。
-- 导入前建议先在 Mp3tag 等工具中整理 MP3 标签。
+- 不要直接把音频文件拖进 `E:\iPod_Control\Music`；必须通过本程序或已验证的 `ipodkit-add` 导入。
+- 导入前建议先在 Mp3tag 等工具中整理 MP3/M4A 标签。
 - 批量修改期间不要拔出设备、休眠或强制结束程序。
 
 ## 从源码构建

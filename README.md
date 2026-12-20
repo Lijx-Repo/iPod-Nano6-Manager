@@ -9,7 +9,7 @@
 - 原生 Windows x64 WinForms GUI
 - 自动识别 iPod nano 6、固件、容量和 HashAB 状态
 - 列出全部曲目
-- 添加 MP3 文件、文件夹或拖放导入
+- 添加 MP3 / M4A（AAC、Apple Lossless）文件、文件夹或拖放导入
 - 删除所选曲目、原子化清空曲库
 - SQLite、iTunesCDB、Locations.itdb.cbk 一致性检查与修复
 - HashAB 签名生成和验证
@@ -31,7 +31,7 @@
 从 GitHub Releases 下载 `iPod Nano 6 Manager.exe`。这是自包含的 .NET Framework 4.x WinForms 程序，首次启动会把内嵌后端解压到：
 
 ```text
-%LocalAppData%\iPodNanoManager\backend-1.0.1.0
+%LocalAppData%\iPodNanoManager\backend-1.1.0.0
 ```
 
 运行前请确认：
@@ -71,7 +71,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Clean -Buil
 ```text
 ipodkit-info <root>
 ipodkit-list <root>
-ipodkit-add [--device] <root> <mp3...>
+ipodkit-add [--device] <root> <mp3-or-m4a...>
 ipodkit-remove [--device] <root> <id-or-title...>
 ipodkit-clear [--device] <root>
 ipodkit-check [--device] <root> [--repair]
