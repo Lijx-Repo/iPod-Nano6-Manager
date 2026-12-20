@@ -181,7 +181,7 @@ impl Ipod {
         // --- template: a track of the same kind, preferably unplayed; if there is none of
         //     that kind, any audio track, fixing whatever depends on the kind ---
         let marker = info.kind.marker();
-        let (template, same_type) = {
+        let (template, same_type, empty_library) = {
             let tracks = dataset_list(&mut db, 1).ok_or_else(|| Error::Format("no track list".into()))?;
             let pick = |filter: &dyn Fn(&Chunk) -> bool| -> Option<Chunk> {
                 let c: Vec<&Chunk> = tracks.iter().filter(|t| filter(t)).collect();
@@ -191,19 +191,29 @@ impl Ipod {
             let lossless = |t: &Chunk| child_text(t, 6).is_some_and(|s| s.contains("Lossless"));
             let alac = info.kind == AudioKind::Alac;
             match pick(&|t| hu32(t, 0x18) == marker && lossless(t) == alac) {
-                Some(t) => (t, true),
-                None => (
-                    pick(&|t| hu32(t, 0xD0) == 1)
-                        .ok_or_else(|| Error::Format("no audio track available to use as a template".into()))?,
-                    false,
-                ),
+                Some(t) => (t, true, false),
+                None => match pick(&|t| hu32(t, 0xD0) == 1) {
+                    Some(t) => (t, false, false),
+                    None if tracks.is_empty() => (
+                        Chunk {
+                            tag: *b"mhit",
+                            header: include_bytes!("../assets/nano6_mp3_mhit_header.bin").to_vec(),
+                            body: Body::Children(Vec::new()),
+                        },
+                        true,
+                        true,
+                    ),
+                    None => return fmt_err("no audio track available to use as a template"),
+                },
             }
         };
-        let template_pid = hu64(&template, 0x70) as i64;
+        let template_pid = if empty_library { 0 } else { hu64(&template, 0x70) as i64 };
         // Kind description (mhod 6): the template's if it is the same kind; otherwise, in the
         // template's language (Spanish descriptions start with "Archivo").
         let template_kind = template.children().iter().find(|m| mhod_type(m) == 6).cloned();
-        let kind_name: Option<String> = if same_type {
+        let kind_name: Option<String> = if empty_library {
+            Some(info.kind.kind_name(false).to_owned())
+        } else if same_type {
             None
         } else {
             let spanish = template_kind.as_ref().and_then(mhod_text).is_none_or(|s| s.starts_with("Archivo"));
@@ -217,24 +227,28 @@ impl Ipod {
         if let Some(src) = info.artwork.as_deref() {
             if artdb_path.exists() {
                 let mut art = crate::artwork::ArtworkDb::parse(&std::fs::read(&artdb_path)?)?;
-                // Artwork of other tracks in the same album: tried first.
-                let album = info.album.as_deref().unwrap_or("");
-                let prefer: Vec<u32> = db
-                    .datasets
-                    .iter()
-                    .filter(|d| hu32(d, 12) == 1)
-                    .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
-                    .filter(|t| !album.is_empty() && child_text(t, 3).as_deref() == Some(album))
-                    .map(|t| hu32(t, 0x160))
-                    .filter(|&id| id != 0)
-                    .collect();
-                artwork = Some(match art.find_existing(&self.artwork_dir(), src, &prefer)? {
-                    Some(id) => (None, id, src.len() as u32),
-                    None => {
-                        let id = art.add_image(&self.artwork_dir(), track_pid, src)?;
-                        (Some(art), id, src.len() as u32)
-                    }
-                });
+                if art.images().is_empty() {
+                    eprintln!("warning: ArtworkDB has no reference images; importing this track without embedded cover art");
+                } else {
+                    // Artwork of other tracks in the same album: tried first.
+                    let album = info.album.as_deref().unwrap_or("");
+                    let prefer: Vec<u32> = db
+                        .datasets
+                        .iter()
+                        .filter(|d| hu32(d, 12) == 1)
+                        .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
+                        .filter(|t| !album.is_empty() && child_text(t, 3).as_deref() == Some(album))
+                        .map(|t| hu32(t, 0x160))
+                        .filter(|&id| id != 0)
+                        .collect();
+                    artwork = Some(match art.find_existing(&self.artwork_dir(), src, &prefer)? {
+                        Some(id) => (None, id, src.len() as u32),
+                        None => {
+                            let id = art.add_image(&self.artwork_dir(), track_pid, src)?;
+                            (Some(art), id, src.len() as u32)
+                        }
+                    });
+                }
             }
         }
 
@@ -351,8 +365,12 @@ impl Ipod {
         for kind in [2, 3] {
             let Some(lists) = dataset_list(&mut db, kind) else { continue };
             let Some(master) = lists.iter_mut().find(|p| p.header.get(0x14) == Some(&1)) else { continue };
-            let Some(mut ip) = master.children().iter().find(|c| &c.tag == b"mhip").cloned() else {
-                continue;
+            let mut ip = match master.children().iter().find(|c| &c.tag == b"mhip").cloned() {
+                Some(template) => template,
+                None => {
+                    const EMPTY_MHIP: &[u8] = include_bytes!("../assets/nano6_mhip_template.bin");
+                    Chunk::parse(EMPTY_MHIP, 0)?.0
+                }
             };
             set_u32(&mut ip, 0x14, mhip_id);
             set_u32(&mut ip, 0x18, track_id);
@@ -687,7 +705,14 @@ pub(crate) fn find_or_create_album_artist(
     if album_is_new {
         let (id, pid) = (new_id(), new_pid());
         let albums = dataset_list(db, 4).ok_or_else(|| Error::Format("no album list".into()))?;
-        let mut a = albums.first().cloned().ok_or_else(|| Error::Format("no template album".into()))?;
+        let mut a = match albums.first().cloned() {
+            Some(template) => template,
+            None => Chunk {
+                tag: *b"mhia",
+                header: include_bytes!("../assets/nano6_mhia_header.bin").to_vec(),
+                body: Body::Children(Vec::new()),
+            },
+        };
         set_u32(&mut a, 0x10, id);
         set_u64(&mut a, 0x14, pid);
         set_u64(&mut a, 0x20, track_pid);
@@ -702,7 +727,14 @@ pub(crate) fn find_or_create_album_artist(
     if artist_is_new {
         let (id, pid) = (new_id(), new_pid());
         let artists = dataset_list(db, 8).ok_or_else(|| Error::Format("no artist list".into()))?;
-        let mut a = artists.first().cloned().ok_or_else(|| Error::Format("no template artist".into()))?;
+        let mut a = match artists.first().cloned() {
+            Some(template) => template,
+            None => Chunk {
+                tag: *b"mhii",
+                header: include_bytes!("../assets/nano6_mhii_header.bin").to_vec(),
+                body: Body::Children(Vec::new()),
+            },
+        };
         set_u32(&mut a, 0x10, id);
         set_u64(&mut a, 0x14, pid);
         a.body = Body::Children(vec![mhod_string(300, album_artist), mhod_string(301, album_artist)]);

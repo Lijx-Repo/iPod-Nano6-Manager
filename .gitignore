@@ -1,3 +1,6 @@
-﻿/target
-# Copias de bases de datos de iPods reales: contienen datos personales
+/target/
 /testdata/
+/gui/obj/
+/gui/dist/
+/gui/src/IpodGui/backend/win-x64/
+*.log

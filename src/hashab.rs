@@ -52,49 +52,34 @@ fn final_perm() -> [usize; 55] {
     std::array::from_fn(|i| u32::from_le_bytes(raw[i * 4..i * 4 + 4].try_into().unwrap()) as usize)
 }
 
+// Permutation from the dstaley/hashab implementation, which passes all 100
+// public vectors. Values below 23 copy a random byte into signature[i + 2].
+const PERMUTATION_56: [u8; 56] = [
+    0x15, 0x1c, 0x06, 0x0c, 0x07, 0x1a, 0x05, 0x13, 0x08, 0x19, 0x03, 0x01, 0x2d, 0x1e,
+    0x10, 0x31, 0x1d, 0x14, 0x28, 0x27, 0x35, 0x00, 0x2f, 0x1b, 0x26, 0x0b, 0x0e, 0x02,
+    0x23, 0x17, 0x24, 0x22, 0x12, 0x1f, 0x20, 0x04, 0x29, 0x25, 0x21, 0x09, 0x18, 0x0d,
+    0x32, 0x0f, 0x11, 0x2e, 0x33, 0x2b, 0x30, 0x2a, 0x36, 0x0a, 0x2c, 0x34, 0x16, 0x37,
+];
+
 /// Recovers the possible random bytes used to generate `sig`.
 /// Returns several candidates if the random-byte transform is not bijective.
 pub fn recover_rnd(sig: &[u8; SIGNATURE_LEN]) -> Vec<[u8; 23]> {
     if sig[0] != 3 || sig[1] != 0 {
         return vec![];
     }
-    // Undo the final transform (bijective).
-    let mut inv_final = [0u8; 256];
-    for x in 0..=255u8 {
-        inv_final[final_transform(x) as usize] = x;
-    }
-    let mut v: [u8; 55] = std::array::from_fn(|k| inv_final[sig[k + 2] as usize]);
-    // Undo the swaps in reverse order.
-    let perm = final_perm();
-    for i in (0..55).rev() {
-        v.swap(i, perm[i]);
-    }
-    // Preimages of each random byte.
-    let mut pre: Vec<Vec<u8>> = vec![vec![]; 256];
-    for x in 0..=255u8 {
-        pre[rnd_transform(x) as usize].push(x);
-    }
-    let options: Vec<&Vec<u8>> = (0..23).map(|i| &pre[v[i] as usize]).collect();
-    if options.iter().any(|o| o.is_empty()) {
-        return vec![];
-    }
-    // Cartesian product (capped so it does not blow up if there are many collisions).
-    let mut out = vec![[0u8; 23]];
-    for (i, opts) in options.iter().enumerate() {
-        let mut next = Vec::with_capacity(out.len() * opts.len());
-        for base in &out {
-            for &b in opts.iter() {
-                let mut c = *base;
-                c[i] = b;
-                next.push(c);
-            }
-        }
-        out = next;
-        if out.len() > 4096 {
-            out.truncate(4096);
+    let mut rnd = [0u8; 23];
+    let mut seen = [false; 23];
+    for (i, &source) in PERMUTATION_56.iter().enumerate() {
+        if (source as usize) < rnd.len() {
+            rnd[source as usize] = sig[i + 2];
+            seen[source as usize] = true;
         }
     }
-    out
+    if seen.iter().all(|value| *value) {
+        vec![rnd]
+    } else {
+        vec![]
+    }
 }
 
 /// Checks an existing signature by recomputing it with the recovered random bytes.
