@@ -167,7 +167,7 @@ namespace IpodNanoManager
                 FlowDirection = FlowDirection.LeftToRight
             };
             flow.Controls.Add(MakeButton("刷新设备", 92, async (sender, args) => await RefreshDeviceAsync(true)));
-            flow.Controls.Add(MakeButton("添加 MP3", 106, async (sender, args) => await ChooseFilesAsync()));
+            flow.Controls.Add(MakeButton("添加音频", 106, async (sender, args) => await ChooseFilesAsync()));
             flow.Controls.Add(MakeButton("添加文件夹", 112, async (sender, args) => await ChooseFolderAsync()));
             flow.Controls.Add(MakeButton("删除所选", 100, async (sender, args) => await RemoveSelectedAsync()));
             flow.Controls.Add(MakeButton("清空曲库", 92, async (sender, args) => await ClearLibraryAsync()));
@@ -387,12 +387,29 @@ namespace IpodNanoManager
             return serial.Substring(0, 3) + "…" + serial.Substring(serial.Length - 3);
         }
 
+        private static bool IsSupportedAudioFile(string path)
+        {
+            string extension = Path.GetExtension(path);
+            return string.Equals(extension, ".mp3", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".m4a", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string[] GetSupportedAudioFiles(string folder, SearchOption option)
+        {
+            return Directory.EnumerateFiles(folder, "*", option)
+                .Where(IsSupportedAudioFile)
+                .ToArray();
+        }
+
         private async Task ChooseFilesAsync()
         {
             using (var dialog = new OpenFileDialog())
             {
-                dialog.Title = "选择要导入 iPod 的 MP3";
-                dialog.Filter = "MP3 音频 (*.mp3)|*.mp3";
+                dialog.Title = "选择要导入 iPod 的音频";
+                dialog.Filter =
+                    "支持的音频 (*.mp3;*.m4a)|*.mp3;*.m4a|" +
+                    "MP3 音频 (*.mp3)|*.mp3|" +
+                    "M4A 音频 (*.m4a; AAC / Apple Lossless)|*.m4a";
                 dialog.Multiselect = true;
                 dialog.CheckFileExists = true;
                 if (dialog.ShowDialog(this) == DialogResult.OK)
@@ -406,14 +423,14 @@ namespace IpodNanoManager
         {
             using (var dialog = new FolderBrowserDialog())
             {
-                dialog.Description = "选择包含 MP3 的文件夹";
+                dialog.Description = "选择包含 MP3 或 M4A 的文件夹";
                 dialog.ShowNewFolderButton = false;
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 SearchOption option = _recurse.Checked ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
                 string[] files;
                 try
                 {
-                    files = Directory.GetFiles(dialog.SelectedPath, "*.mp3", option);
+                    files = GetSupportedAudioFiles(dialog.SelectedPath, option);
                 }
                 catch (Exception ex)
                 {
@@ -422,7 +439,7 @@ namespace IpodNanoManager
                 }
                 if (files.Length == 0)
                 {
-                    MessageBox.Show(this, "所选文件夹中没有 MP3 文件。", "没有 MP3", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, "所选文件夹中没有 MP3 或 M4A 文件。", "没有音频", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 await AddFilesAsync(files);
@@ -432,12 +449,12 @@ namespace IpodNanoManager
         private async Task AddFilesAsync(IEnumerable<string> paths)
         {
             List<string> files = paths
-                .Where(path => File.Exists(path) && string.Equals(Path.GetExtension(path), ".mp3", StringComparison.OrdinalIgnoreCase))
+                .Where(path => File.Exists(path) && IsSupportedAudioFile(path))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (files.Count == 0)
             {
-                MessageBox.Show(this, "没有可导入的 MP3 文件。", "导入", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "没有可导入的 MP3 或 M4A 文件。", "导入", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (_device == null)
@@ -453,14 +470,14 @@ namespace IpodNanoManager
             }
             DialogResult answer = MessageBox.Show(
                 this,
-                string.Format("将向 {0} 导入 {1} 个 MP3，共 {2:N1} MB。\n\n导入过程会更新曲库和 HashAB 签名，是否继续？", _device.DriveLetter, files.Count, total / 1048576d),
+                string.Format("将向 {0} 导入 {1} 个音频文件（MP3 / M4A），共 {2:N1} MB。\n\n导入过程会更新曲库和 HashAB 签名，是否继续？", _device.DriveLetter, files.Count, total / 1048576d),
                 "确认导入",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
             if (answer != DialogResult.Yes) return;
 
-            SetBusy(true, "正在导入 MP3…");
-            AppendLog(string.Format("开始导入 {0} 个 MP3。", files.Count));
+            SetBusy(true, "正在导入音频…");
+            AppendLog(string.Format("开始导入 {0} 个音频文件（MP3 / M4A）。", files.Count));
             try
             {
                 foreach (List<string> chunk in ChunkFiles(files))
@@ -474,7 +491,7 @@ namespace IpodNanoManager
                     }
                 }
                 AppendLog("导入完成，曲库签名验证通过。");
-                MessageBox.Show(this, "MP3 已成功导入。", "导入完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "音频已成功导入。", "导入完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
@@ -719,7 +736,7 @@ namespace IpodNanoManager
                 string[] paths = value as string[];
                 if (paths != null && paths.Any(path =>
                     Directory.Exists(path) ||
-                    string.Equals(Path.GetExtension(path), ".mp3", StringComparison.OrdinalIgnoreCase)))
+                    IsSupportedAudioFile(path)))
                 {
                     e.Effect = DragDropEffects.Copy;
                     return;
@@ -740,7 +757,7 @@ namespace IpodNanoManager
                 {
                     if (Directory.Exists(path))
                     {
-                        files.AddRange(Directory.GetFiles(path, "*.mp3", option));
+                        files.AddRange(GetSupportedAudioFiles(path, option));
                     }
                     else if (File.Exists(path))
                     {
