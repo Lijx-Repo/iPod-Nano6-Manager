@@ -3,7 +3,7 @@
 原生 Windows WinForms 管理程序，不需要 iTunes、WSL 或 Python。程序内已经嵌入编译好的 Windows x64 后端，首次运行会解压到：
 
 ```text
-%LocalAppData%\iPodNanoManager\backend-1.1.0.0
+%LocalAppData%\iPodNanoManager\backend-1.1.1.0
 ```
 
 ## 启动
@@ -41,13 +41,7 @@ iPod Nano 6 Manager.exe
 
 每次导入都会在一个批次中更新音频文件、`iTunesCDB`、SQLite 曲库和两处 HashAB 签名。M4A 可以是 AAC 或 Apple Lossless（ALAC）。看到“导入完成”后再操作设备。
 
-当前设备清空后 ArtworkDB 没有可复用的封面模板，因此可能看到：
-
-```text
-ArtworkDB has no reference images
-```
-
-这不会阻止音频导入，只是暂时跳过内嵌封面。
+设备清空后，第一首带内嵌封面的歌曲会自动初始化 ArtworkDB 和 `.ithmb` 封面文件；后续歌曲可以继续复用或新增封面。
 
 ## 删除曲目
 
