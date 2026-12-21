@@ -227,28 +227,24 @@ impl Ipod {
         if let Some(src) = info.artwork.as_deref() {
             if artdb_path.exists() {
                 let mut art = crate::artwork::ArtworkDb::parse(&std::fs::read(&artdb_path)?)?;
-                if art.images().is_empty() {
-                    eprintln!("warning: ArtworkDB has no reference images; importing this track without embedded cover art");
-                } else {
-                    // Artwork of other tracks in the same album: tried first.
-                    let album = info.album.as_deref().unwrap_or("");
-                    let prefer: Vec<u32> = db
-                        .datasets
-                        .iter()
-                        .filter(|d| hu32(d, 12) == 1)
-                        .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
-                        .filter(|t| !album.is_empty() && child_text(t, 3).as_deref() == Some(album))
-                        .map(|t| hu32(t, 0x160))
-                        .filter(|&id| id != 0)
-                        .collect();
-                    artwork = Some(match art.find_existing(&self.artwork_dir(), src, &prefer)? {
-                        Some(id) => (None, id, src.len() as u32),
-                        None => {
-                            let id = art.add_image(&self.artwork_dir(), track_pid, src)?;
-                            (Some(art), id, src.len() as u32)
-                        }
-                    });
-                }
+                // Artwork of other tracks in the same album: tried first.
+                let album = info.album.as_deref().unwrap_or("");
+                let prefer: Vec<u32> = db
+                    .datasets
+                    .iter()
+                    .filter(|d| hu32(d, 12) == 1)
+                    .flat_map(|d| d.children().iter().flat_map(|l| l.children()))
+                    .filter(|t| !album.is_empty() && child_text(t, 3).as_deref() == Some(album))
+                    .map(|t| hu32(t, 0x160))
+                    .filter(|&id| id != 0)
+                    .collect();
+                artwork = Some(match art.find_existing(&self.artwork_dir(), src, &prefer)? {
+                    Some(id) => (None, id, src.len() as u32),
+                    None => {
+                        let id = art.add_image(&self.artwork_dir(), track_pid, src)?;
+                        (Some(art), id, src.len() as u32)
+                    }
+                });
             }
         }
 

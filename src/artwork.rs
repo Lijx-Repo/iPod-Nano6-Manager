@@ -117,7 +117,13 @@ impl ArtworkDb {
 
     /// Formats, with their dimensions and file taken from an existing image.
     pub fn formats(&self) -> Result<Vec<Format>> {
-        let sample = self.images().first().ok_or_else(|| Error::Format("ArtworkDB has no reference images".into()))?;
+        // Emptying a nano 6G library removes every mhii from ArtworkDB. Keep a
+        // numeric template so a newly added track can initialize image storage
+        // again even when no existing cover can serve as the reference.
+        let sample = match self.images().first() {
+            Some(image) => image.clone(),
+            None => Chunk::parse(include_bytes!("../assets/nano6_artwork_mhii_template.bin"), 0)?.0,
+        };
         let mut out = Vec::new();
         for mhif in self.list(3).unwrap_or(&[]) {
             let id = mhif.header_u32(0x10).unwrap_or(0);
@@ -145,7 +151,10 @@ impl ArtworkDb {
         let img = image::load_from_memory(source).map_err(|e| Error::Format(format!("invalid image: {e}")))?;
         let formats = self.formats()?;
         let id = self.next_id();
-        let mut mhii = self.images().first().cloned().ok_or_else(|| Error::Format("no template image".into()))?;
+        let mut mhii = match self.images().first() {
+            Some(image) => image.clone(),
+            None => Chunk::parse(include_bytes!("../assets/nano6_artwork_mhii_template.bin"), 0)?.0,
+        };
 
         // Write each size at the end of its .ithmb.
         let mut offsets = Vec::new();

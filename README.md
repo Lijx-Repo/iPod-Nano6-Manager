@@ -31,7 +31,7 @@
 从 GitHub Releases 下载 `iPod Nano 6 Manager.exe`。这是自包含的 .NET Framework 4.x WinForms 程序，首次启动会把内嵌后端解压到：
 
 ```text
-%LocalAppData%\iPodNanoManager\backend-1.1.0.0
+%LocalAppData%\iPodNanoManager\backend-1.1.1.0
 ```
 
 运行前请确认：
@@ -80,7 +80,7 @@ ipodkit-volume eject <drive>
 
 ## 已知限制
 
-- 清空曲库后 ArtworkDB 可能没有可复用的封面模板；此时导入音频仍成功，但会跳过内嵌封面。
+- 清空曲库后，第一首带内嵌封面的歌曲会自动用内置数值模板初始化 ArtworkDB 与 `.ithmb` 文件。
 - 上游 `libgpod` 会为 nano 6 写出未压缩的 `iTunesDB`，不能作为本设备的可靠写入方案；本项目直接维护压缩 `iTunesCDB` 与 SQLite 曲库。
 - 本仓库不包含任何真实 iPod 数据库、曲目或设备备份。
 
