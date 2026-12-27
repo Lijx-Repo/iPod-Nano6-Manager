@@ -4,9 +4,11 @@ iPod nano 第 6 代的原生 Windows 管理器、Rust 库、C API 和命令行�
 
 本仓库基于 [`tinaut1986/ipodkit`](https://github.com/tinaut1986/ipodkit) 提交 `df0bb04ea62678fc3800a1926acd712700461e03`，保留其 MIT 许可证与上游历史。
 
-## 版本 1.2.0 的发布内容
+## 版本 1.3.0 的发布内容
 
 - WinForms 管理器：自动识别 iPod nano 6、固件、容量、曲目和 HashAB 状态；添加 MP3/M4A、删除、清空、诊断、安全弹出。
+- 传统 Windows 菜单栏：文件、编辑、视图、设备、窗口、帮助；保留状态卡片、常用操作工具栏、曲库列表、日志和状态栏，不再显示深色品牌标题区。
+- 完整的多页使用帮助与关于窗口：覆盖连接、驱动、导入、删除、弹出、故障排查和快捷键，并列出运行环境及第三方组件。
 - 驱动选择：检测 `VID_05AC&PID_1266` 的当前 Windows 服务；需要时通过 UAC 提权选择 Windows 自带的 USBSTOR，支持在已安装 Apple 驱动包时手动恢复 AppleIPod。
 - 即插即用：每 1.5 秒监测设备/驱动/盘符状态，插入或驱动变化时自动刷新，不会重复提示已取消的 UAC。
 - 原生 ipodkit：9 个 x86-64 MSVC EXE 随 ZIP 放在 `ipodkit` 目录，可脱离 GUI 运行；GUI 自身内嵌所需的 7 个管理后端。
@@ -17,11 +19,11 @@ iPod nano 第 6 代的原生 Windows 管理器、Rust 库、C API 和命令行�
 
 ## 运行
 
-从 Releases 下载并完整解压 `iPod-Nano-6-Manager-1.2.0-win-x64.zip`，运行 `iPod Nano 6 Manager.exe`。
+从 Releases 下载并完整解压 `iPod-Nano-6-Manager-1.3.0-win-x64.zip`，运行 `iPod Nano 6 Manager.exe`。
 
 不需要预装 iTunes。若 iPod 当前使用 AppleIPod 或其他驱动，程序提示后会自动请求管理员批准，将其切换到 Windows 自带的 USBSTOR（`%SystemRoot%\INF\usbstor.inf`），随后无论 Windows 分配哪个盘符都可读取曲库。Apple 的专有驱动二进制不在发布包内；只有目标电脑本来已安装该驱动包时，“恢复 Apple 驱动”按钮才可用。
 
-程序首次启动只把自己的原生后端解压到 `%LocalAppData%\iPodNanoManager\backend-1.2.0.0`。运行时不调用 `wsl.exe`。
+程序首次启动只把自己的原生后端解压到 `%LocalAppData%\iPodNanoManager\backend-1.3.0.0`。运行时不调用 `wsl.exe`。
 
 ## fork 的关键修改
 
@@ -46,8 +48,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Clean -Buil
 ```text
 gui\src\IpodGui\backend\win-x64\ipodkit-*.exe
 gui\dist\iPod Nano Manager\iPod Nano 6 Manager.exe
-release\iPod-Nano-6-Manager-1.2.0-win-x64\
-release\iPod-Nano-6-Manager-1.2.0-win-x64.zip
+release\iPod-Nano-6-Manager-1.3.0-win-x64\
+release\iPod-Nano-6-Manager-1.3.0-win-x64.zip
 ```
 
 只重编 GUI 时可省略 `-BuildBackend` 并复用已有原生后端。

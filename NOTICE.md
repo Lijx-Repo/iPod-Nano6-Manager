@@ -14,6 +14,7 @@ empty-library templates, structural repair after clearing the library, the
 `ipodkit-list` command, the native Windows GUI and PowerShell build scripts,
 portable MSVC compilation of the bundled HashAB C sources, native Windows
 Rust/MSVC release builds, Windows USBSTOR/AppleIPod driver selection, and the
+traditional desktop menus with integrated help and about windows, and the
 portable release packaging scripts.
 
 ## HashAB implementation
