@@ -16,9 +16,12 @@ fn main() {
         .file(format!("{src}/reduce.c"))
         // Keep the legacy exported table referenced by unused compatibility code.
         .file("vendor/hashab/src/data/FINAL_PERM.c")
-        .flag("-fwrapv")
-        .flag("-std=c11")
         .warnings(false);
+
+    // MSVC uses its native C11 mode; GCC/Clang keep explicit hardening flags.
+    if !b.get_compiler().is_like_msvc() {
+        b.flag("-fwrapv").flag("-std=c11");
+    }
 
     b.compile("hashab");
 

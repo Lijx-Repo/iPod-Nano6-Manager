@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 static void transform_hash_chunk(const uint8_t hash[32], uint8_t output[32]) {
   for (size_t i = 0; i < 8; i++) {
@@ -49,7 +50,7 @@ int expand(uint8_t output[190], const uint8_t ciphertext_at_20[24], uint32_t sel
       return -1;
     }
     transform_hash_chunk(digest, chunk);
-    __builtin_memcpy(output + offset, chunk, copy_length);
+    memcpy(output + offset, chunk, copy_length);
   }
 
   return 0;

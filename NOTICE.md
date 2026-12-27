@@ -11,7 +11,10 @@ This repository is a modified fork. The original `ipodkit` CLI, database parser,
 writer, SQLite integration and upstream documentation remain under their original
 MIT license. Fork-specific changes include the corrected HashAB integration,
 empty-library templates, structural repair after clearing the library, the
-`ipodkit-list` command, the native Windows GUI and PowerShell build scripts.
+`ipodkit-list` command, the native Windows GUI and PowerShell build scripts,
+portable MSVC compilation of the bundled HashAB C sources, native Windows
+Rust/MSVC release builds, Windows USBSTOR/AppleIPod driver selection, and the
+portable release packaging scripts.
 
 ## HashAB implementation
 

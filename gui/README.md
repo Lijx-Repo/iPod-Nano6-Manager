@@ -1,79 +1,106 @@
-# iPod nano 6 Manager
+# iPod nano 6 Manager 1.2.0
 
-原生 Windows WinForms 管理程序，不需要 iTunes、WSL 或 Python。程序内已经嵌入编译好的 Windows x64 后端，首次运行会解压到：
+原生 Windows x64 的 iPod nano 第 6 代曲库管理器。发布包同时包含 WinForms 管理器和可独立运行的 Windows 原生 `ipodkit` 命令行工具。使用发布包不需要 WSL、Linux、iTunes、Python、.NET SDK 或单独安装 Rust。
+
+## 在另一台电脑上开始使用
+
+1. 解压整个 `iPod-Nano-6-Manager-1.2.0-win-x64.zip`，不要只复制里面的一个文件或从压缩包内直接双击。
+2. 用支持数据传输的 USB 线连接 iPod nano 6，并保持 iPod 屏幕解锁。
+3. 双击 `iPod Nano 6 Manager.exe`。Windows 10/11 x64 自带所需的 .NET Framework 4.x，无需安装运行库。
+4. 程序自动识别设备并读取曲库，不需要指定盘符。
+
+如果 iPod 之前绑定的是 Apple 的 `AppleIPod` 驱动，或者 Windows 把它识别成了其他驱动，程序右上角会显示“需要选择 USBSTOR 驱动”，并自动发起一次驱动切换。Windows 会弹出 UAC 管理员确认；选择“是”后，程序调用系统自带的 `USBSTOR` 驱动并等待曲库盘符出现。
+
+如果取消了 UAC，程序不会反复弹窗。点击右上角的“切换为 USBSTOR”即可重试，也可以拔出 iPod 后重新插入。切换成功后，状态会变成“USBSTOR 已就绪”。
+
+首次启动时，内嵌的 7 个管理后端会解压到：
 
 ```text
-%LocalAppData%\iPodNanoManager\backend-1.1.1.0
+%LocalAppData%\iPodNanoManager\backend-1.2.0.0
 ```
 
-## 启动
+该目录只保存本程序自己的原生 Windows 后端，不调用 WSL 或任何 Linux 程序。
 
-运行：
+## 驱动选择
 
-```text
-iPod Nano 6 Manager.exe
-```
+管理器访问曲库需要 Windows 的 USB 大容量存储驱动 `USBSTOR`。Windows 10/11 已内置 `%SystemRoot%\INF\usbstor.inf`，发布包不附带任何第三方驱动二进制。
 
-连接 iPod 后等待约 1–2 秒，程序会显示：
+- **USBSTOR（推荐，也是默认自动选择）**：让 iPod 显示为可用盘符，供本管理器和 `ipodkit` 读写。盘符可以是任意字母。
+- **AppleIPod（可选恢复）**：仅当这台电脑已经安装 Apple 的 iPod 驱动包时，标题栏才会出现“恢复 Apple 驱动”。选择它后，本管理器不能读取曲库；请使用 Apple 的软件。
 
-- 设备型号、固件、盘符
-- 曲目数量、剩余空间
-- `Locations.itdb.cbk` 与 `iTunesCDB` 的 HashAB 状态
-- 全部曲目列表
+切换只改变该 iPod 设备当前选用的驱动，不卸载 Apple 驱动包，也不会删除音乐。Apple 的专有驱动没有包含在发布包中，也不会由程序联网下载。更多细节见发布包内的 `drivers/README.md`。
 
-## 导入 MP3 / M4A
+## 导入与维护
 
-方法一：
-
-1. 点击“添加音频”。
-2. 选择一个或多个 `.mp3` 或 `.m4a` 文件。
-3. 确认导入。
-
-方法二：
-
-1. 点击“添加文件夹”。
-2. 需要包含子目录时勾选“文件夹包含子目录”。
-3. 确认导入。
-
-方法三：
-
-把 MP3、M4A 文件或文件夹直接拖进窗口。
-
-每次导入都会在一个批次中更新音频文件、`iTunesCDB`、SQLite 曲库和两处 HashAB 签名。M4A 可以是 AAC 或 Apple Lossless（ALAC）。看到“导入完成”后再操作设备。
-
-设备清空后，第一首带内嵌封面的歌曲会自动初始化 ArtworkDB 和 `.ithmb` 封面文件；后续歌曲可以继续复用或新增封面。
-
-## 删除曲目
-
-- 在列表中按住 `Ctrl` 可多选。
-- 点击“删除所选”，确认后会删除对应数据库记录和音频文件。
-- “清空曲库”会要求连续确认两次。
-
-## 诊断与弹出
-
-- “诊断”只读检查曲库结构、SQLite 一致性和 HashAB 签名。
+- 点击“添加音频”或“添加文件夹”，也可以把 `.mp3`、`.m4a` 或包含它们的文件夹直接拖进窗口。
+- 支持 MP3，以及 M4A 中的 AAC、Apple Lossless（ALAC）。一次导入会作为批次更新音频、`iTunesCDB`、SQLite 曲库和两处 HashAB 签名。
+- 在列表中选择曲目后可以删除；清空曲库要求两次确认。
+- “诊断”只读检查曲库结构、SQLite 一致性和 HashAB 状态。
 - “安全弹出”调用 Windows 卷弹出接口。看到完成提示后再拔出 USB。
-- “打开目录”在资源管理器中打开 `E:`。
+- 读取时曲库状态显示“有效”或“异常”；导入后应等待完成提示再操作设备。
 
-## 注意事项
+不要直接把音频文件拖进资源管理器里的 `iPod_Control\Music`。那只会复制文件，iPod 不会把文件登记进曲库。请使用本管理器或发布包内的 `ipodkit`。
 
-- 不要启动 iTunes，否则 Windows 可能重新选择 AppleIPod 驱动。
-- 不要直接把音频文件拖进 `E:\iPod_Control\Music`；必须通过本程序或已验证的 `ipodkit-add` 导入。
-- 导入前建议先在 Mp3tag 等工具中整理 MP3/M4A 标签。
-- 批量修改期间不要拔出设备、休眠或强制结束程序。
+批量写入期间不要拔出设备、让电脑休眠或强制结束程序。写入前建议先备份重要音乐；本项目不包含任何真实设备的数据库、序列号文件或音乐备份。
 
-## 从源码构建
+## 发布包内容
 
-在 PowerShell 中运行：
+```text
+iPod Nano 6 Manager.exe        WinForms 管理器，内嵌 GUI 所需后端
+ipodkit\                      9 个可独立运行的 Windows x64 原生 EXE
+drivers\README.md             驱动选择与排错说明
+使用说明.md                    本文件
+LICENSE.txt / NOTICE.md        许可证与第三方声明
+licenses\hashab-UNLICENSE.txt   内置 HashAB 实现的 Unlicense 原文
+build-info.txt                 版本、构建时间和 GUI SHA-256
+SHA256SUMS.txt                 除自身外所有发布文件的 SHA-256
+```
+
+`ipodkit` 目录中的命令是：`ipodkit-info`、`ipodkit-list`、`ipodkit-add`、`ipodkit-remove`、`ipodkit-clear`、`ipodkit-check`、`ipodkit-volume`、`ipodkit-edit`、`ipodkit-playlist`。它们的用法见 `ipodkit\README.md`。
+
+## 从源码原生构建（不使用 WSL）
+
+构建机和日常使用机器不同。只有修改源码重新编译时需要以下工具；直接使用发布包不需要。
+
+准备项：
+
+- Windows 10/11 x64
+- 原生 Windows Rust：`rustup` 的 `stable-x86_64-pc-windows-msvc` 工具链
+- Visual Studio Build Tools，勾选“使用 C++ 的桌面开发”以及 MSVC 与 Windows SDK
+- .NET Framework 4.x 自带的 `csc.exe`（Windows 自带）
+
+在仓库根目录的 PowerShell 中运行：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Clean -BuildBackend -WslDistribution archlinux
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\gui\build.ps1 -Clean -BuildBackend -Package
 ```
 
-构建脚本使用 Windows 自带的 .NET Framework `csc.exe`，压缩并嵌入 `src\IpodGui\backend\win-x64` 中的原生后端。输出位于：
+`build-backend.ps1` 在 Windows 本机定位 `cargo.exe`、`vswhere.exe` 和 `vcvars64.bat`，以 `x86_64-pc-windows-msvc` 目标、静态 C 运行库编译原生 PE 可执行文件；它不会调用 `wsl.exe`。构建完成后，后端位于 `gui\src\IpodGui\backend\win-x64`，管理器位于 `gui\dist\iPod Nano Manager`，可分发目录和 ZIP 位于 `release`。
 
-```text
-gui\dist\iPod Nano Manager\iPod Nano 6 Manager.exe
+只重编管理器并复用已经存在的原生后端：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\gui\build.ps1 -Clean
 ```
 
-`-BuildBackend` 会调用 `build-backend.ps1`，通过 WSL 中的 Rust 与 MinGW 交叉编译后端。MSYS2/MinGW 运行库已经静态链接进后端；最终目录不需要额外 DLL。
+HashAB 的 C 源码使用标准 `memcpy`/`memset` 和可移植的数组参数声明，MSVC 与 GCC/Clang 都可编译。Rust 回归测试可在已加载 MSVC 环境的命令行中运行 `cargo test --release --target x86_64-pc-windows-msvc`。
+
+## 故障排查
+
+- **一直显示“等待连接 iPod”**：换一根支持数据的 USB 线，确认 iPod 已解锁并在正常播放器模式连接。程序只处理 `VID_05AC&PID_1266`；恢复模式或 DFU 模式不属于曲库管理范围。
+- **显示需要选择 USBSTOR，但取消或关闭了 UAC**：点击标题栏右侧的“切换为 USBSTOR”，或重新插拔。
+- **USBSTOR 正在加载超过十几秒**：先等待程序自动刷新；仍无盘符时重新插拔，必要时重启 Windows 后再连接。Windows 更新偶尔会要求重启完成驱动安装，程序会明确提示。
+- **想回到 iTunes**：如果 Apple 驱动包仍在，点击“恢复 Apple 驱动”并在 UAC 中确认。之后重新插拔 iPod。
+- **出现“ArtworkDB 没有参考图像”**：清空曲库后封面模板可能暂时缺失，这不阻止音频导入。
+- **SmartScreen 提示未知发布者**：当前发布物未做商业代码签名。请核对 `SHA256SUMS.txt` 或 `build-info.txt` 中记录的 SHA-256 后再运行。
+
+## 已知限制与验证范围
+
+- 仅支持 Windows x64 和 iPod nano 第 6 代正常 USB 模式；不刷写固件、不处理恢复/DFU 模式，也不支持其他代 iPod 或其他 Apple 设备。
+- 驱动操作仅限于 Windows 已经枚举到的 `USB\VID_05AC&PID_1266`；不会修改其他 USB 设备。
+- 发布构建已在无 WSL 环境中原生编译并验证后端启动、设备枚举查询、内嵌资源解压和校验值。开发机验证时没有连接 iPod，因此真实插入、驱动重启及曲库写入仍需在连接设备的电脑上评估。
+- `ipodkit` 上游的 libgpod 不能可靠写入 nano 6 的压缩数据库；本项目直接维护 `iTunesCDB`、SQLite 与 HashAB。不要混用只支持旧款 iPod 的工具。
+
+## 许可证
+
+本项目及 fork 修改采用 MIT。`third_party/hashab` 来自 `dstaley/hashab`，采用 Unlicense。完整声明见发布包中的 `NOTICE.md`。

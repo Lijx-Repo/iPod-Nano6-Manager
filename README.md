@@ -1,93 +1,96 @@
-# iPod Nano 6 Manager — ipodkit fork
+# iPod nano 6 Manager — ipodkit fork
 
-原生 Windows GUI 与命令行工具，用于管理 **iPod nano 第 6 代** 的音乐曲库。项目不需要 iTunes、WSL 或 Python 才能运行；WSL 仅用于交叉编译原生 Windows Rust 后端。
+iPod nano 第 6 代的原生 Windows 管理器、Rust 库、C API 和命令行工具。发布包可在 Windows 10/11 x64 上直接运行，不需要 WSL、iTunes、Python 或单独安装 Rust。
 
-本仓库是 [`tinaut1986/ipodkit`](https://github.com/tinaut1986/ipodkit) 的 fork，基于上游提交 `df0bb04ea62678fc3800a1926acd712700461e03`。
+本仓库基于 [`tinaut1986/ipodkit`](https://github.com/tinaut1986/ipodkit) 提交 `df0bb04ea62678fc3800a1926acd712700461e03`，保留其 MIT 许可证与上游历史。
 
-## 功能
+## 版本 1.2.0 的发布内容
 
-- 原生 Windows x64 WinForms GUI
-- 自动识别 iPod nano 6、固件、容量和 HashAB 状态
-- 列出全部曲目
-- 添加 MP3 / M4A（AAC、Apple Lossless）文件、文件夹或拖放导入
-- 删除所选曲目、原子化清空曲库
-- SQLite、iTunesCDB、Locations.itdb.cbk 一致性检查与修复
-- HashAB 签名生成和验证
-- Windows 安全弹出
-- 单文件 GUI 内嵌压缩后的原生后端
+- WinForms 管理器：自动识别 iPod nano 6、固件、容量、曲目和 HashAB 状态；添加 MP3/M4A、删除、清空、诊断、安全弹出。
+- 驱动选择：检测 `VID_05AC&PID_1266` 的当前 Windows 服务；需要时通过 UAC 提权选择 Windows 自带的 USBSTOR，支持在已安装 Apple 驱动包时手动恢复 AppleIPod。
+- 即插即用：每 1.5 秒监测设备/驱动/盘符状态，插入或驱动变化时自动刷新，不会重复提示已取消的 UAC。
+- 原生 ipodkit：9 个 x86-64 MSVC EXE 随 ZIP 放在 `ipodkit` 目录，可脱离 GUI 运行；GUI 自身内嵌所需的 7 个管理后端。
+- 原生构建链：`gui/build-backend.ps1` 使用 Windows 上的 cargo、MSVC 和 Windows SDK，不调用 WSL。
+- 可校验发布：生成便携目录、ZIP、`build-info.txt` 和逐文件 `SHA256SUMS.txt`。
 
-## Fork 中的关键修改
+详细使用说明见 [`gui/README.md`](gui/README.md)。发布 ZIP 包含同样的中文说明、驱动说明、CLI 说明、许可证和校验值。
 
-1. 用 [`dstaley/hashab`](https://github.com/dstaley/hashab) 的 C 实现替换原先未通过官方向量的签名器；100/100 测试向量通过。
+## 运行
+
+从 Releases 下载并完整解压 `iPod-Nano-6-Manager-1.2.0-win-x64.zip`，运行 `iPod Nano 6 Manager.exe`。
+
+不需要预装 iTunes。若 iPod 当前使用 AppleIPod 或其他驱动，程序提示后会自动请求管理员批准，将其切换到 Windows 自带的 USBSTOR（`%SystemRoot%\INF\usbstor.inf`），随后无论 Windows 分配哪个盘符都可读取曲库。Apple 的专有驱动二进制不在发布包内；只有目标电脑本来已安装该驱动包时，“恢复 Apple 驱动”按钮才可用。
+
+程序首次启动只把自己的原生后端解压到 `%LocalAppData%\iPodNanoManager\backend-1.2.0.0`。运行时不调用 `wsl.exe`。
+
+## fork 的关键修改
+
+1. 用 [`dstaley/hashab`](https://github.com/dstaley/hashab) 的 C 实现替换原先未通过官方向量的签名器；HashAB 官方向量通过。
 2. 修正 nano 6 HashAB 随机字节恢复逻辑，使既有签名可以重新验证。
-3. 支持空曲库导入第一首曲目：内嵌已验证的 nano 6 `mhit`/`mhip`/`mhia`/`mhii` 数值模板。
-4. 清空全部曲目后自动修复遗留的悬空播放列表项。
-5. 新增 `ipodkit-list`，为 GUI 输出完整曲目列表。
-6. 新增原生 WinForms GUI 与 PowerShell 构建脚本。
-7. 增加跨平台 HashAB 官方向量测试、空库导入测试所需资源。
-
-## 下载运行
-
-从 GitHub Releases 下载 `iPod Nano 6 Manager.exe`。这是自包含的 .NET Framework 4.x WinForms 程序，首次启动会把内嵌后端解压到：
-
-```text
-%LocalAppData%\iPodNanoManager\backend-1.1.1.0
-```
-
-运行前请确认：
-
-- Windows 10/11 x64
-- iPod 显示为可访问的 `E:`
-- 设备已绑定 Microsoft USBSTOR，而不是 AppleIPod
-- 不要启动 iTunes
+3. 支持空曲库/清空后导入第一首曲目，初始化 nano 6 `ArtworkDB` 与 `.ithmb` 模板，并修复悬空播放列表项。
+4. 增加 M4A（AAC、Apple Lossless）导入、曲目编辑/播放列表命令、只读诊断、原生 WinForms GUI 与 PowerShell 构建脚本。
+5. HashAB C 源码改用标准 `memcpy`/`memset` 和可移植数组参数，支持 MSVC、GCC、Clang；Rust 后端可直接在 Windows MSVC 原生构建并静态链接 C 运行库。
+6. 新增驱动状态机、提权驱动选择任务、设备热插拔轮询和离线 `--driver-diagnostics` 报告。
 
 ## 从源码构建
 
-在 Windows PowerShell 中：
+构建需要 Windows x64、`rustup` 的 `stable-x86_64-pc-windows-msvc`、Visual Studio Build Tools 的 MSVC/Windows SDK，以及 Windows 自带的 .NET Framework 4.x `csc.exe`。
 
 ```powershell
 cd gui
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Clean -BuildBackend
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Clean -BuildBackend -Package
 ```
 
-`-BuildBackend` 会通过指定的 WSL 发行版构建 Rust 后端，默认是 `archlinux`：
+脚本用 `vswhere.exe` 定位 `vcvars64.bat`，以 `x86_64-pc-windows-msvc` 和 `-C target-feature=+crt-static` 编译；不依赖 WSL、MinGW 或 Linux。输出：
 
-```powershell
-.\build.ps1 -Clean -BuildBackend -WslDistribution archlinux
+```text
+gui\src\IpodGui\backend\win-x64\ipodkit-*.exe
+gui\dist\iPod Nano Manager\iPod Nano 6 Manager.exe
+release\iPod-Nano-6-Manager-1.2.0-win-x64\
+release\iPod-Nano-6-Manager-1.2.0-win-x64.zip
 ```
 
-交叉编译环境需要：
-
-- Rust stable 与 `x86_64-pc-windows-gnu` target
-- `mingw-w64-gcc`
-- 可用的 Cargo 网络或清华 TUNA 镜像
-
-如果 `gui\src\IpodGui\backend\win-x64` 已包含原生后端，可省略 `-BuildBackend`。
+只重编 GUI 时可省略 `-BuildBackend` 并复用已有原生后端。
 
 ## 命令行
 
-上游命令行说明保存在 [`docs/UPSTREAM_CLI_README.md`](docs/UPSTREAM_CLI_README.md)。新增和修改的主要命令：
+发布包的 `ipodkit` 目录包含：
 
 ```text
-ipodkit-info <root>
-ipodkit-list <root>
-ipodkit-add [--device] <root> <mp3-or-m4a...>
-ipodkit-remove [--device] <root> <id-or-title...>
-ipodkit-clear [--device] <root>
-ipodkit-check [--device] <root> [--repair]
-ipodkit-volume eject <drive>
+ipodkit-info.exe       只读设备/曲库摘要与签名
+ipodkit-list.exe       列出曲目
+ipodkit-add.exe        原子批次添加 MP3/M4A
+ipodkit-remove.exe     删除曲目
+ipodkit-clear.exe      清空曲库
+ipodkit-check.exe      只读检查或显式 --repair
+ipodkit-edit.exe       查看/编辑曲目字段
+ipodkit-playlist.exe   播放列表与智能播放列表
+ipodkit-volume.exe     Windows 安全弹出/重新挂载
 ```
 
-## 已知限制
+写真实设备时要加 `--device`，例如：
 
-- 清空曲库后，第一首带内嵌封面的歌曲会自动用内置数值模板初始化 ArtworkDB 与 `.ithmb` 文件。
-- 上游 `libgpod` 会为 nano 6 写出未压缩的 `iTunesDB`，不能作为本设备的可靠写入方案；本项目直接维护压缩 `iTunesCDB` 与 SQLite 曲库。
-- 本仓库不包含任何真实 iPod 数据库、曲目或设备备份。
+```powershell
+.\ipodkit\ipodkit-info.exe F:\
+.\ipodkit\ipodkit-add.exe --device F:\ "C:\Music\song.m4a"
+.\ipodkit\ipodkit-check.exe --device F:\
+.\ipodkit\ipodkit-volume.exe eject F:
+```
+
+完整参数与示例见 [`gui/IPODKIT_CLI_ZH.md`](gui/IPODKIT_CLI_ZH.md)。
+
+## 已知限制与验证范围
+
+- 只支持 Windows x64 和 iPod nano 6 正常 USB 模式，不刷写固件，不支持恢复/DFU。
+- 未捆绑 Apple 专有驱动。管理器通过 Windows inbox USBSTOR 完成所有曲库操作，不依赖 Apple 服务，也不启动 iTunes。
+- 上游 libgpod 对 nano 6 压缩数据库的写入不可靠；本项目直接维护 `iTunesCDB`、SQLite 和 HashAB。
+- 原生 MSVC 构建、后端启动、SetupAPI 枚举、诊断报告和打包在本开发机验证。开发机未连接实体 iPod，驱动切换/热插拔/真实曲库写入仍需在连接设备的 Windows 10/11 电脑上验收。
+- 本仓库及发布包不包含真实 iPod 数据库、曲目、备份或序列号文件。
 
 ## 许可证与第三方组件
 
-- 本项目及其 fork 修改：MIT，见 [`LICENSE`](LICENSE)
-- `third_party/hashab`：来自 `dstaley/hashab`，Unlicense
+- 本项目及 fork 修改：MIT，见 [`LICENSE`](LICENSE)
+- `third_party/hashab`：来自 `dstaley/hashab`，Unlicense，见 [`third_party/hashab/LICENSE`](third_party/hashab/LICENSE)
 - 上游项目：`tinaut1986/ipodkit`，MIT
 
 完整声明见 [`NOTICE.md`](NOTICE.md)。

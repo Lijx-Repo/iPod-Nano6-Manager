@@ -9,4 +9,4 @@ typedef struct {
 } EdonR256State;
 
 void EdonR256Init(EdonR256State* state);
-void EdonR256Compress(EdonR256State* state, const uint32_t block[static EDONR256_BLOCK_WORDS]);
+void EdonR256Compress(EdonR256State* state, const uint32_t block[EDONR256_BLOCK_WORDS]);
