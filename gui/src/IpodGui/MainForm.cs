@@ -14,6 +14,7 @@ namespace IpodNanoManager
     internal sealed class MainForm : Form
     {
         private readonly List<Button> _actionButtons = new List<Button>();
+        private readonly MenuStrip _mainMenu = new MenuStrip();
         private readonly DataGridView _grid = new DataGridView();
         private readonly TextBox _log = new TextBox();
         private readonly CheckBox _recurse = new CheckBox();
@@ -25,10 +26,20 @@ namespace IpodNanoManager
         private readonly Label _storageValue = new Label();
         private readonly Label _signatureValue = new Label();
         private readonly Label _deviceIndicator = new Label();
-        private readonly Label _driverState = new Label();
-        private readonly Button _usbDriverButton = new Button();
-        private readonly Button _appleDriverButton = new Button();
         private readonly System.Windows.Forms.Timer _deviceTimer = new System.Windows.Forms.Timer();
+        private ToolStripMenuItem _menuDriverStatus;
+        private ToolStripMenuItem _menuAddAudio;
+        private ToolStripMenuItem _menuAddFolder;
+        private ToolStripMenuItem _menuRecurse;
+        private ToolStripMenuItem _menuDelete;
+        private ToolStripMenuItem _menuClear;
+        private ToolStripMenuItem _menuEject;
+        private ToolStripMenuItem _menuRefresh;
+        private ToolStripMenuItem _menuOpenFolder;
+        private ToolStripMenuItem _menuDiagnose;
+        private ToolStripMenuItem _menuUsbDriver;
+        private ToolStripMenuItem _menuAppleDriver;
+        private ToolStripMenuItem _menuMaximize;
         private DeviceInfo _device;
         private DriverStatus _driverStatus;
         private string _lastProbeKey = string.Empty;
@@ -63,11 +74,10 @@ namespace IpodNanoManager
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 6,
+                RowCount = 5,
                 Margin = Padding.Empty,
                 Padding = Padding.Empty
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -75,77 +85,118 @@ namespace IpodNanoManager
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
             Controls.Add(root);
 
-            root.Controls.Add(BuildHeader(), 0, 0);
-            root.Controls.Add(BuildStatusCard(), 0, 1);
-            root.Controls.Add(BuildToolbar(), 0, 2);
-            root.Controls.Add(BuildGrid(), 0, 3);
-            root.Controls.Add(BuildLog(), 0, 4);
-            root.Controls.Add(BuildStatusStrip(), 0, 5);
+            root.Controls.Add(BuildStatusCard(), 0, 0);
+            root.Controls.Add(BuildToolbar(), 0, 1);
+            root.Controls.Add(BuildGrid(), 0, 2);
+            root.Controls.Add(BuildLog(), 0, 3);
+            root.Controls.Add(BuildStatusStrip(), 0, 4);
+
+            BuildMenu();
+            Controls.Add(_mainMenu);
+            MainMenuStrip = _mainMenu;
         }
 
-        private Control BuildHeader()
+        private void BuildMenu()
         {
-            var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(26, 35, 50) };
-            var title = new Label
-            {
-                Text = "iPod nano 6 Manager",
-                AutoSize = true,
-                ForeColor = Color.White,
-                Font = new Font("Microsoft YaHei UI", 19f, FontStyle.Bold),
-                Location = new Point(24, 14)
-            };
-            var subtitle = new Label
-            {
-                Text = "原生 Windows · 无需 iTunes / WSL · HashAB 自动校验",
-                AutoSize = true,
-                ForeColor = Color.FromArgb(184, 197, 214),
-                Font = new Font("Microsoft YaHei UI", 9.5f),
-                Location = new Point(27, 53)
-            };
-            header.Controls.Add(title);
-            header.Controls.Add(subtitle);
+            _mainMenu.Dock = DockStyle.Top;
+            _mainMenu.AutoSize = true;
+            _mainMenu.BackColor = Color.White;
+            _mainMenu.ForeColor = Color.FromArgb(31, 41, 55);
+            _mainMenu.Padding = new Padding(8, 2, 0, 2);
+            _mainMenu.ShowItemToolTips = true;
 
-            var driverPanel = new FlowLayoutPanel
+            var fileMenu = new ToolStripMenuItem("文件(&F)");
+            _menuAddAudio = AddMenuItem(fileMenu, "添加音频…", Keys.Control | Keys.O, async delegate { await ChooseFilesAsync(); }, "从电脑选择一个或多个 MP3 / M4A 文件并导入 iPod");
+            _menuAddFolder = AddMenuItem(fileMenu, "添加文件夹…", Keys.Control | Keys.Shift | Keys.O, async delegate { await ChooseFolderAsync(); }, "导入文件夹中的 MP3 / M4A 音频");
+            _menuRecurse = new ToolStripMenuItem("添加文件夹时包含子目录");
+            _menuRecurse.CheckOnClick = true;
+            _menuRecurse.Click += delegate { _recurse.Checked = _menuRecurse.Checked; };
+            fileMenu.DropDownItems.Add(_menuRecurse);
+            fileMenu.DropDownItems.Add(new ToolStripSeparator());
+            _menuEject = AddMenuItem(fileMenu, "安全弹出设备", Keys.Control | Keys.E, async delegate { await EjectAsync(); }, "通知 Windows 安全移除 iPod，完成后再拔出 USB");
+            fileMenu.DropDownItems.Add(new ToolStripSeparator());
+            AddMenuItem(fileMenu, "退出", Keys.Control | Keys.Q, delegate { Close(); }, null);
+            _mainMenu.Items.Add(fileMenu);
+
+            var editMenu = new ToolStripMenuItem("编辑(&E)");
+            _menuDelete = AddMenuItem(editMenu, "删除所选曲目", Keys.Delete, async delegate { await RemoveSelectedAsync(); }, "删除列表中选中的曲目及其音频文件");
+            _menuClear = AddMenuItem(editMenu, "清空曲库…", Keys.None, async delegate { await ClearLibraryAsync(); }, "删除 iPod 中的全部曲目，需要两次确认");
+            _mainMenu.Items.Add(editMenu);
+
+            var viewMenu = new ToolStripMenuItem("视图(&V)");
+            _menuRefresh = AddMenuItem(viewMenu, "刷新设备", Keys.F5, async delegate { await RefreshDeviceAsync(true); }, "重新检测 iPod、驱动状态和曲库");
+            _menuOpenFolder = AddMenuItem(viewMenu, "打开设备目录", Keys.Control | Keys.L, delegate { OpenDeviceFolder(); }, "在文件资源管理器中打开当前 iPod 盘符");
+            _menuDiagnose = AddMenuItem(viewMenu, "曲库诊断", Keys.F7, async delegate { await DiagnoseAsync(); }, "只读检查曲库结构、SQLite 一致性和 HashAB 签名");
+            _mainMenu.Items.Add(viewMenu);
+
+            var deviceMenu = new ToolStripMenuItem("设备(&D)");
+            _menuDriverStatus = new ToolStripMenuItem("驱动：正在检测…");
+            _menuDriverStatus.Enabled = false;
+            deviceMenu.DropDownItems.Add(_menuDriverStatus);
+            deviceMenu.DropDownItems.Add(new ToolStripSeparator());
+            _menuUsbDriver = AddMenuItem(deviceMenu, "切换为 USBSTOR 驱动…", Keys.None, async delegate { await SwitchDriverAsync(DriverManager.UsbStorAction, false); }, "请求管理员权限，将 iPod 切换到 Windows 自带的 USBSTOR 驱动");
+            _menuAppleDriver = AddMenuItem(deviceMenu, "恢复 Apple 驱动…", Keys.None, async delegate { await SwitchDriverAsync(DriverManager.AppleAction, false); }, "将设备交还给这台电脑已经安装的 AppleIPod 驱动，仅供 iTunes 使用");
+            _mainMenu.Items.Add(deviceMenu);
+
+            var windowMenu = new ToolStripMenuItem("窗口(&W)");
+            AddMenuItem(windowMenu, "最小化", Keys.None, delegate { WindowState = FormWindowState.Minimized; }, null);
+            _menuMaximize = AddMenuItem(windowMenu, "最大化", Keys.None, delegate { ToggleMaximize(); }, null);
+            windowMenu.DropDownItems.Add(new ToolStripSeparator());
+            AddMenuItem(windowMenu, "关闭窗口", Keys.Control | Keys.W, delegate { Close(); }, null);
+            _mainMenu.Items.Add(windowMenu);
+
+            var helpMenu = new ToolStripMenuItem("帮助(&H)");
+            AddMenuItem(helpMenu, "使用帮助", Keys.F1, delegate { ShowHelp(0); }, "打开完整使用帮助（F1）");
+            AddMenuItem(helpMenu, "驱动与连接", Keys.None, delegate { ShowHelp(2); }, null);
+            AddMenuItem(helpMenu, "故障排查", Keys.None, delegate { ShowHelp(4); }, null);
+            helpMenu.DropDownItems.Add(new ToolStripSeparator());
+            AddMenuItem(helpMenu, "关于 iPod nano 6 Manager", Keys.None, delegate { ShowAbout(); }, null);
+            _mainMenu.Items.Add(helpMenu);
+
+            _recurse.CheckedChanged += delegate
             {
-                Dock = DockStyle.Right,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
-                BackColor = header.BackColor,
-                Padding = new Padding(0, 25, 20, 0),
-                Margin = Padding.Empty
+                if (_menuRecurse != null) _menuRecurse.Checked = _recurse.Checked;
             };
-            _driverState.AutoSize = true;
-            _driverState.ForeColor = Color.FromArgb(148, 163, 184);
-            _driverState.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
-            _driverState.Margin = new Padding(0, 8, 10, 0);
-            _driverState.Text = "○ 正在检测驱动";
-            ConfigureDriverButton(_usbDriverButton, "切换为 USBSTOR", 138, Color.FromArgb(245, 158, 11), Color.FromArgb(30, 41, 59));
-            ConfigureDriverButton(_appleDriverButton, "恢复 Apple 驱动", 128, Color.FromArgb(51, 65, 85), Color.White);
-            _usbDriverButton.Visible = false;
-            _appleDriverButton.Visible = false;
-            _usbDriverButton.Click += async delegate { await SwitchDriverAsync(DriverManager.UsbStorAction, false); };
-            _appleDriverButton.Click += async delegate { await SwitchDriverAsync(DriverManager.AppleAction, false); };
-            driverPanel.Controls.Add(_driverState);
-            driverPanel.Controls.Add(_usbDriverButton);
-            driverPanel.Controls.Add(_appleDriverButton);
-            header.Controls.Add(driverPanel);
-            return header;
+            Resize += delegate { UpdateWindowMenuText(); };
+            UpdateWindowMenuText();
+            UpdateMenuState(_device != null);
         }
 
-        private static void ConfigureDriverButton(Button button, string text, int width, Color backColor, Color foreColor)
+        private static ToolStripMenuItem AddMenuItem(ToolStripDropDownItem parent, string text, Keys shortcut, EventHandler click, string toolTip)
         {
-            button.Text = text;
-            button.Width = width;
-            button.Height = 32;
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 0;
-            button.BackColor = backColor;
-            button.ForeColor = foreColor;
-            button.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
-            button.Margin = new Padding(0, 0, 0, 0);
-            button.Cursor = Cursors.Hand;
+            var item = new ToolStripMenuItem(text);
+            if (shortcut != Keys.None) item.ShortcutKeys = shortcut;
+            if (!string.IsNullOrEmpty(toolTip)) item.ToolTipText = toolTip;
+            item.Click += click;
+            parent.DropDownItems.Add(item);
+            return item;
+        }
+
+        private void ToggleMaximize()
+        {
+            WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+            UpdateWindowMenuText();
+        }
+
+        private void UpdateWindowMenuText()
+        {
+            if (_menuMaximize != null) _menuMaximize.Text = WindowState == FormWindowState.Maximized ? "还原" : "最大化";
+        }
+
+        private void ShowHelp(int topic)
+        {
+            using (var form = new HelpForm(topic))
+            {
+                form.ShowDialog(this);
+            }
+        }
+
+        private void ShowAbout()
+        {
+            using (var form = new AboutForm())
+            {
+                form.ShowDialog(this);
+            }
         }
 
         private Control BuildStatusCard()
@@ -477,48 +528,15 @@ namespace IpodNanoManager
         private void UpdateDriverView(DriverStatus status)
         {
             _driverStatus = status;
-            if (status == null)
+            if (_menuDriverStatus != null)
             {
-                _driverState.Text = "○ 正在检测驱动";
-                _driverState.ForeColor = Color.FromArgb(148, 163, 184);
-                _usbDriverButton.Visible = false;
-                _appleDriverButton.Visible = false;
-                return;
+                if (status == null) _menuDriverStatus.Text = "驱动：正在检测…";
+                else if (status.State == IpodDriverState.Ready) _menuDriverStatus.Text = status.UsbStorBound || status.VolumeReady ? "驱动：USBSTOR 已就绪" : "驱动：曲库盘符已就绪";
+                else if (status.State == IpodDriverState.UsbStorPending) _menuDriverStatus.Text = "驱动：USBSTOR 正在加载…";
+                else if (status.State == IpodDriverState.NeedsUsbStor) _menuDriverStatus.Text = "驱动：需要切换为 USBSTOR";
+                else _menuDriverStatus.Text = "驱动：未检测到设备";
             }
-
-            if (status.State == IpodDriverState.Ready)
-            {
-                _driverState.Text = status.UsbStorBound || string.IsNullOrEmpty(status.Service) || status.VolumeReady
-                    ? "● USBSTOR 已就绪"
-                    : "● 曲库盘符已就绪";
-                _driverState.ForeColor = Color.FromArgb(134, 239, 172);
-            }
-            else if (status.State == IpodDriverState.UsbStorPending)
-            {
-                _driverState.Text = "● USBSTOR 正在加载…";
-                _driverState.ForeColor = Color.FromArgb(253, 230, 138);
-            }
-            else if (status.State == IpodDriverState.NeedsUsbStor)
-            {
-                _driverState.Text = "● 需要选择 USBSTOR 驱动";
-                _driverState.ForeColor = Color.FromArgb(253, 230, 138);
-            }
-            else
-            {
-                _driverState.Text = "○ 等待连接 iPod";
-                _driverState.ForeColor = Color.FromArgb(148, 163, 184);
-            }
-
-            _usbDriverButton.Visible = status.NeedsUsbStor;
-            _appleDriverButton.Visible = status.HardwarePresent && status.AppleDriverAvailable &&
-                !(status.Service != null && string.Equals(status.Service, "AppleIPod", StringComparison.OrdinalIgnoreCase));
-            EnableDriverButtons();
-        }
-
-        private void EnableDriverButtons()
-        {
-            _usbDriverButton.Enabled = !_busy;
-            _appleDriverButton.Enabled = !_busy;
+            UpdateMenuState(_device != null);
         }
 
         private static string DriverLabel(DriverStatus status)
@@ -597,7 +615,7 @@ namespace IpodNanoManager
             {
                 if (ex.NativeErrorCode == 1223)
                 {
-                    launchError = "已取消管理员授权。右上角按钮仍可随时重试。";
+                    launchError = "已取消管理员授权。可从“设备”菜单选择“切换为 USBSTOR 驱动”重试。";
                 }
                 else
                 {
@@ -648,6 +666,31 @@ namespace IpodNanoManager
                 _actionButtons[i].Enabled = connected && !_busy;
             }
             _actionButtons[0].Enabled = !_busy;
+            UpdateMenuState(connected);
+        }
+
+        private void UpdateMenuState(bool connected)
+        {
+            if (_menuRefresh == null) return;
+            bool idle = !_busy;
+            bool ready = connected && idle;
+            _menuRefresh.Enabled = idle;
+            _menuAddAudio.Enabled = ready;
+            _menuAddFolder.Enabled = ready;
+            _menuRecurse.Enabled = idle;
+            _menuDelete.Enabled = ready;
+            _menuClear.Enabled = ready;
+            _menuEject.Enabled = ready;
+            _menuOpenFolder.Enabled = ready;
+            _menuDiagnose.Enabled = ready;
+
+            bool needsUsbStor = _driverStatus != null && _driverStatus.NeedsUsbStor;
+            _menuUsbDriver.Available = needsUsbStor;
+            _menuUsbDriver.Enabled = idle && needsUsbStor;
+            bool canRestoreApple = _driverStatus != null && _driverStatus.HardwarePresent && _driverStatus.AppleDriverAvailable &&
+                !(_driverStatus.Service != null && string.Equals(_driverStatus.Service, "AppleIPod", StringComparison.OrdinalIgnoreCase));
+            _menuAppleDriver.Available = canRestoreApple;
+            _menuAppleDriver.Enabled = idle && canRestoreApple;
         }
 
         private static string MaskSerial(string serial)
@@ -982,8 +1025,6 @@ namespace IpodNanoManager
             _progress.MarqueeAnimationSpeed = busy ? 30 : 0;
             _statusText.Text = message;
             UseWaitCursor = busy;
-            EnableDriverButtons();
-            EnableDeviceActions(_device != null);
             if (busy)
             {
                 foreach (Button button in _actionButtons) button.Enabled = false;
@@ -992,8 +1033,8 @@ namespace IpodNanoManager
             else
             {
                 _recurse.Enabled = true;
-                EnableDeviceActions(_device != null);
             }
+            EnableDeviceActions(_device != null);
         }
 
         private void OnDragEnter(object sender, DragEventArgs e)

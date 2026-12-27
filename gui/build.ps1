@@ -20,7 +20,7 @@ $distRoot = Join-Path $guiRoot 'dist\iPod Nano Manager'
 $exeName = 'iPod Nano 6 Manager.exe'
 $outputExe = Join-Path $distRoot $exeName
 $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$version = '1.2.0'
+$version = '1.3.0'
 # Windows PowerShell 5.1 reads BOM-less scripts as ANSI. Keep this script pure
 # ASCII and construct the Chinese documentation filename from Unicode code points.
 $readmeName = -join @([char]0x4F7F, [char]0x7528, [char]0x8BF4, [char]0x660E, [char]0x2E, [char]0x6D, [char]0x64)
