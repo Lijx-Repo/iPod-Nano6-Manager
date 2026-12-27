@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 enum { REDUCE_INPUT_SIZE = 190, REDUCE_OUTPUT_SIZE = 16 };
 
@@ -71,8 +72,8 @@ int reduce(const uint8_t input[REDUCE_INPUT_SIZE], uint8_t output[REDUCE_OUTPUT_
     return -1;
   }
 
-  __builtin_memcpy(key, key_seed, sizeof(key));
-  __builtin_memcpy(state, state_seed, sizeof(state));
+  memcpy(key, key_seed, sizeof(key));
+  memcpy(state, state_seed, sizeof(state));
 
   for (size_t i = 0; i < 128; i++) {
     uint32_t word = 0;

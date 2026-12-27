@@ -3,4 +3,5 @@
 /gui/obj/
 /gui/dist/
 /gui/src/IpodGui/backend/win-x64/
+/release/
 *.log

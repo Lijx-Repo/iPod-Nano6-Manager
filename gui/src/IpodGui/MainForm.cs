@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -24,7 +25,15 @@ namespace IpodNanoManager
         private readonly Label _storageValue = new Label();
         private readonly Label _signatureValue = new Label();
         private readonly Label _deviceIndicator = new Label();
+        private readonly Label _driverState = new Label();
+        private readonly Button _usbDriverButton = new Button();
+        private readonly Button _appleDriverButton = new Button();
+        private readonly System.Windows.Forms.Timer _deviceTimer = new System.Windows.Forms.Timer();
         private DeviceInfo _device;
+        private DriverStatus _driverStatus;
+        private string _lastProbeKey = string.Empty;
+        private string _autoAttemptedInstance;
+        private bool _suppressAutoRefresh;
         private bool _busy;
 
         public MainForm()
@@ -42,6 +51,10 @@ namespace IpodNanoManager
             DragDrop += OnDragDrop;
             Shown += async (sender, args) => await RefreshDeviceAsync(true);
             BuildInterface();
+            _deviceTimer.Interval = 1500;
+            _deviceTimer.Tick += OnDeviceTimerTick;
+            _deviceTimer.Start();
+            FormClosed += delegate { _deviceTimer.Stop(); _deviceTimer.Dispose(); };
         }
 
         private void BuildInterface()
@@ -91,7 +104,48 @@ namespace IpodNanoManager
             };
             header.Controls.Add(title);
             header.Controls.Add(subtitle);
+
+            var driverPanel = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = header.BackColor,
+                Padding = new Padding(0, 25, 20, 0),
+                Margin = Padding.Empty
+            };
+            _driverState.AutoSize = true;
+            _driverState.ForeColor = Color.FromArgb(148, 163, 184);
+            _driverState.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+            _driverState.Margin = new Padding(0, 8, 10, 0);
+            _driverState.Text = "○ 正在检测驱动";
+            ConfigureDriverButton(_usbDriverButton, "切换为 USBSTOR", 138, Color.FromArgb(245, 158, 11), Color.FromArgb(30, 41, 59));
+            ConfigureDriverButton(_appleDriverButton, "恢复 Apple 驱动", 128, Color.FromArgb(51, 65, 85), Color.White);
+            _usbDriverButton.Visible = false;
+            _appleDriverButton.Visible = false;
+            _usbDriverButton.Click += async delegate { await SwitchDriverAsync(DriverManager.UsbStorAction, false); };
+            _appleDriverButton.Click += async delegate { await SwitchDriverAsync(DriverManager.AppleAction, false); };
+            driverPanel.Controls.Add(_driverState);
+            driverPanel.Controls.Add(_usbDriverButton);
+            driverPanel.Controls.Add(_appleDriverButton);
+            header.Controls.Add(driverPanel);
             return header;
+        }
+
+        private static void ConfigureDriverButton(Button button, string text, int width, Color backColor, Color foreColor)
+        {
+            button.Text = text;
+            button.Width = width;
+            button.Height = 32;
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 0;
+            button.BackColor = backColor;
+            button.ForeColor = foreColor;
+            button.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            button.Margin = new Padding(0, 0, 0, 0);
+            button.Cursor = Cursors.Hand;
         }
 
         private Control BuildStatusCard()
@@ -122,7 +176,7 @@ namespace IpodNanoManager
             _deviceName.Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
             _deviceName.ForeColor = Color.FromArgb(31, 41, 55);
             _deviceName.Location = new Point(40, 8);
-            _deviceSub.Text = "请连接已安装 USBSTOR 驱动的 nano 6";
+            _deviceSub.Text = "请连接 iPod nano 6，插入后会自动识别并选择驱动";
             _deviceSub.AutoSize = true;
             _deviceSub.ForeColor = Color.FromArgb(100, 116, 139);
             _deviceSub.Location = new Point(42, 42);
@@ -303,22 +357,48 @@ namespace IpodNanoManager
         private async Task RefreshDeviceAsync(bool showNoDeviceMessage)
         {
             if (_busy) return;
+            if (showNoDeviceMessage)
+            {
+                _suppressAutoRefresh = false;
+            }
             SetBusy(true, "正在检测设备并读取曲库…");
+            string autoSwitchInstance = null;
             try
             {
                 DeviceQuery query = await Task.Run(() =>
                 {
                     DeviceInfo found = IpodService.FindDevice();
-                    if (found == null) return new DeviceQuery();
+                    DriverStatus driver = DriverManager.Query(found != null);
+                    if (found == null) return new DeviceQuery { DriverStatus = driver };
                     DeviceInfo info = IpodService.QueryInfo(found);
                     List<TrackItem> tracks = IpodService.ListTracks(found.RootPath);
-                    return new DeviceQuery { Device = info, Tracks = tracks };
+                    return new DeviceQuery { Device = info, Tracks = tracks, DriverStatus = driver };
                 });
                 _device = query.Device;
+                _driverStatus = query.DriverStatus;
+                _lastProbeKey = _driverStatus == null ? string.Empty : _driverStatus.ProbeKey;
+                UpdateDriverView(_driverStatus);
                 UpdateDeviceView(query.Device, query.Tracks);
                 if (_device == null && showNoDeviceMessage)
                 {
-                    AppendLog("未检测到带 SysInfoExtended 的 iPod nano 6。请确认 E: 已出现且 USBSTOR 驱动正常。");
+                    if (_driverStatus != null && _driverStatus.NeedsUsbStor)
+                    {
+                        AppendLog("检测到 iPod nano 6，但当前驱动无法访问曲库；正在准备切换到 Windows USBSTOR 驱动。");
+                    }
+                    else if (_driverStatus != null && _driverStatus.State == IpodDriverState.UsbStorPending)
+                    {
+                        AppendLog("USBSTOR 已绑定，正在等待 Windows 加载 iPod 曲库盘符。");
+                    }
+                    else
+                    {
+                        AppendLog("未检测到 iPod nano 6。连接设备后会自动识别；无需手动指定盘符。");
+                    }
+                }
+
+                if (_driverStatus != null && _driverStatus.NeedsUsbStor &&
+                    !string.Equals(_autoAttemptedInstance, _driverStatus.InstanceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    autoSwitchInstance = _driverStatus.InstanceId;
                 }
             }
             catch (Exception ex)
@@ -335,24 +415,47 @@ namespace IpodNanoManager
             {
                 SetBusy(false, _device == null ? "未连接 iPod" : "就绪");
             }
+
+            if (autoSwitchInstance != null && !_busy)
+            {
+                _autoAttemptedInstance = autoSwitchInstance;
+                await SwitchDriverAsync(DriverManager.UsbStorAction, true);
+            }
         }
 
         private sealed class DeviceQuery
         {
             public DeviceInfo Device;
             public List<TrackItem> Tracks;
+            public DriverStatus DriverStatus;
         }
 
         private void UpdateDeviceView(DeviceInfo info, List<TrackItem> tracks)
         {
             if (info == null)
             {
-                _deviceIndicator.ForeColor = Color.FromArgb(148, 163, 184);
-                _deviceName.Text = "未检测到 iPod";
-                _deviceSub.Text = "请连接 iPod，并确认 E: 可访问";
+                if (_driverStatus != null && _driverStatus.NeedsUsbStor)
+                {
+                    _deviceIndicator.ForeColor = Color.FromArgb(245, 158, 11);
+                    _deviceName.Text = "检测到 iPod，正在选择驱动";
+                    _deviceSub.Text = "当前为 " + DriverLabel(_driverStatus) + "；需要 Windows USBSTOR 才能访问曲库";
+                }
+                else if (_driverStatus != null && _driverStatus.State == IpodDriverState.UsbStorPending)
+                {
+                    _deviceIndicator.ForeColor = Color.FromArgb(245, 158, 11);
+                    _deviceName.Text = "正在加载 iPod 曲库";
+                    _deviceSub.Text = "USBSTOR 已就绪，等待 Windows 分配盘符";
+                }
+                else
+                {
+                    _deviceIndicator.ForeColor = Color.FromArgb(148, 163, 184);
+                    _deviceName.Text = "未检测到 iPod";
+                    _deviceSub.Text = "请连接 iPod nano 6，插入后会自动识别并选择驱动";
+                }
                 _tracksValue.Text = "—";
                 _storageValue.Text = "—";
                 _signatureValue.Text = "—";
+                _signatureValue.ForeColor = Color.FromArgb(31, 41, 55);
                 _grid.DataSource = null;
                 EnableDeviceActions(false);
                 return;
@@ -369,6 +472,173 @@ namespace IpodNanoManager
                 : Color.FromArgb(185, 28, 28);
             _grid.DataSource = tracks ?? new List<TrackItem>();
             EnableDeviceActions(true);
+        }
+
+        private void UpdateDriverView(DriverStatus status)
+        {
+            _driverStatus = status;
+            if (status == null)
+            {
+                _driverState.Text = "○ 正在检测驱动";
+                _driverState.ForeColor = Color.FromArgb(148, 163, 184);
+                _usbDriverButton.Visible = false;
+                _appleDriverButton.Visible = false;
+                return;
+            }
+
+            if (status.State == IpodDriverState.Ready)
+            {
+                _driverState.Text = status.UsbStorBound || string.IsNullOrEmpty(status.Service) || status.VolumeReady
+                    ? "● USBSTOR 已就绪"
+                    : "● 曲库盘符已就绪";
+                _driverState.ForeColor = Color.FromArgb(134, 239, 172);
+            }
+            else if (status.State == IpodDriverState.UsbStorPending)
+            {
+                _driverState.Text = "● USBSTOR 正在加载…";
+                _driverState.ForeColor = Color.FromArgb(253, 230, 138);
+            }
+            else if (status.State == IpodDriverState.NeedsUsbStor)
+            {
+                _driverState.Text = "● 需要选择 USBSTOR 驱动";
+                _driverState.ForeColor = Color.FromArgb(253, 230, 138);
+            }
+            else
+            {
+                _driverState.Text = "○ 等待连接 iPod";
+                _driverState.ForeColor = Color.FromArgb(148, 163, 184);
+            }
+
+            _usbDriverButton.Visible = status.NeedsUsbStor;
+            _appleDriverButton.Visible = status.HardwarePresent && status.AppleDriverAvailable &&
+                !(status.Service != null && string.Equals(status.Service, "AppleIPod", StringComparison.OrdinalIgnoreCase));
+            EnableDriverButtons();
+        }
+
+        private void EnableDriverButtons()
+        {
+            _usbDriverButton.Enabled = !_busy;
+            _appleDriverButton.Enabled = !_busy;
+        }
+
+        private static string DriverLabel(DriverStatus status)
+        {
+            if (status == null || string.IsNullOrEmpty(status.Service)) return "未知驱动";
+            return status.Service;
+        }
+
+        private async void OnDeviceTimerTick(object sender, EventArgs e)
+        {
+            if (_busy || IsDisposed) return;
+            try
+            {
+                bool volumeReady = IpodService.FindDevice() != null;
+                DriverStatus status = DriverManager.Query(volumeReady);
+                UpdateDriverView(status);
+                if (_suppressAutoRefresh)
+                {
+                    // After a safe eject the USB node can remain briefly. Wait until
+                    // Windows removes it before watching for the next insertion.
+                    if (volumeReady)
+                    {
+                        _suppressAutoRefresh = false;
+                        _autoAttemptedInstance = null;
+                    }
+                    else
+                    {
+                        if (!status.HardwarePresent) _autoAttemptedInstance = null;
+                        return;
+                    }
+                }
+                if (string.Equals(status.ProbeKey, _lastProbeKey, StringComparison.Ordinal))
+                {
+                    return;
+                }
+                if (!status.HardwarePresent && !volumeReady)
+                {
+                    _autoAttemptedInstance = null;
+                }
+                await RefreshDeviceAsync(false);
+            }
+            catch
+            {
+                // A device can disappear in the middle of enumeration. The next
+                // timer tick will observe the settled state.
+            }
+        }
+
+        private async Task SwitchDriverAsync(string action, bool automatic)
+        {
+            if (_busy) return;
+            bool usbStor = action == DriverManager.UsbStorAction;
+            SetBusy(true, usbStor ? "正在请求管理员权限并选择 USBSTOR 驱动…" : "正在请求管理员权限并恢复 Apple 驱动…");
+            if (automatic)
+            {
+                AppendLog("即插即用：检测到 iPod nano 6 需要驱动，正在请求 Windows USBSTOR 切换（请确认 UAC）。");
+            }
+            else
+            {
+                AppendLog(usbStor ? "手动切换驱动为 Microsoft USBSTOR。" : "手动切换驱动为已安装的 AppleIPod。");
+            }
+
+            int exitCode = -1;
+            string launchError = null;
+            try
+            {
+                exitCode = await Task.Run(() => DriverManager.LaunchElevatedTask(action));
+                string report = DriverManager.ReadLastResult();
+                foreach (string raw in report.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string line = raw.Trim();
+                    if (line.Length > 0) AppendLog("驱动：" + line);
+                }
+            }
+            catch (Win32Exception ex)
+            {
+                if (ex.NativeErrorCode == 1223)
+                {
+                    launchError = "已取消管理员授权。右上角按钮仍可随时重试。";
+                }
+                else
+                {
+                    launchError = "无法启动驱动切换：" + ex.Message;
+                }
+            }
+            catch (Exception ex)
+            {
+                launchError = "驱动切换失败：" + ex.Message;
+            }
+            finally
+            {
+                DriverManager.InvalidateAppleInfCache();
+                if (!usbStor && _driverStatus != null && !string.IsNullOrEmpty(_driverStatus.InstanceId))
+                {
+                    // A user-selected Apple binding is intentional; do not undo it
+                    // automatically until the device is disconnected.
+                    _autoAttemptedInstance = _driverStatus.InstanceId;
+                }
+                SetBusy(false, _device == null ? "未连接 iPod" : "就绪");
+            }
+
+            if (launchError != null)
+            {
+                AppendLog(launchError);
+            }
+            else if (exitCode == 0)
+            {
+                AppendLog(usbStor ? "驱动切换完成，USBSTOR 已由 Windows 加载。" : "已恢复 AppleIPod 驱动；仅在 iTunes 中同步时使用此模式。");
+                if (usbStor) _autoAttemptedInstance = null;
+            }
+            else if (exitCode == 3010)
+            {
+                AppendLog("驱动切换需要重启 Windows 后生效，请重启后再连接 iPod。");
+                MessageBox.Show(this, "Windows 要求重启后完成驱动切换。请重启电脑后再连接 iPod。", "需要重启", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else
+            {
+                AppendLog("驱动切换未完成（退出码 " + exitCode + "）。请查看上方驱动日志。");
+            }
+            await RefreshDeviceAsync(false);
         }
 
         private void EnableDeviceActions(bool connected)
@@ -647,6 +917,8 @@ namespace IpodNanoManager
                 AppendLog("已请求 Windows 安全弹出 " + drive + "。");
                 MessageBox.Show(this, "可以安全拔出 iPod 了。", "安全弹出完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 _device = null;
+                _suppressAutoRefresh = true;
+                _lastProbeKey = string.Empty;
                 UpdateDeviceView(null, null);
             }
             catch (Exception ex)
@@ -710,6 +982,7 @@ namespace IpodNanoManager
             _progress.MarqueeAnimationSpeed = busy ? 30 : 0;
             _statusText.Text = message;
             UseWaitCursor = busy;
+            EnableDriverButtons();
             EnableDeviceActions(_device != null);
             if (busy)
             {

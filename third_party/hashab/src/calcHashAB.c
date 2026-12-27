@@ -6,6 +6,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 enum { HASHAB_SIGNATURE_SIZE = 57, HASHAB_RANDOM_SIZE = 23 };
 
@@ -35,10 +36,10 @@ void calcHashAB(uint8_t* target, const uint8_t* sha1, const uint8_t* uuid, const
   for (size_t i = 0; i < HASHAB_RANDOM_SIZE; i++) {
     stage1_input[28 + i] = (uint8_t)(rnd_bytes[i] * 0xed);
   }
-  __builtin_memset(stage1_input + 51, 0xc1, sizeof(stage1_input) - 51);
+  memset(stage1_input + 51, 0xc1, sizeof(stage1_input) - 51);
 
   if (stage1_cipher(stage1_output, stage1_input, sizeof(stage1_input)) != 0 || expand(expanded, stage1_output + 20, UINT32_C(0xaeba51ec), stage1_output) != 0 || reduce(expanded, compression) != 0) {
-    __builtin_memset(target, 0, HASHAB_SIGNATURE_SIZE);
+    memset(target, 0, HASHAB_SIGNATURE_SIZE);
     return;
   }
 
@@ -47,7 +48,7 @@ void calcHashAB(uint8_t* target, const uint8_t* sha1, const uint8_t* uuid, const
   }
 
   if (stage2_cipher(stage2_output, stage2_input, sizeof(stage2_input), compression) != 0) {
-    __builtin_memset(target, 0, HASHAB_SIGNATURE_SIZE);
+    memset(target, 0, HASHAB_SIGNATURE_SIZE);
     return;
   }
 

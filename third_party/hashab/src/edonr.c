@@ -25,6 +25,7 @@
  */
 
 #include "edonr.h"
+#include <string.h>
 
 #define ROTL32(value, shift) (((value) << (shift)) | ((value) >> (32 - (shift))))
 
@@ -91,10 +92,10 @@ void EdonR256Init(EdonR256State* state) {
                                             UINT32_C(0x58595a5b), UINT32_C(0x5c5d5e5f), UINT32_C(0x60616263), UINT32_C(0x64656667), UINT32_C(0x68696a6b), UINT32_C(0x6c6d6e6f),
                                             UINT32_C(0x70717273), UINT32_C(0x74757677), UINT32_C(0x78797a7b), UINT32_C(0x7c7d7e7f)};
 
-  __builtin_memcpy(state->hash, initial_hash, sizeof(initial_hash));
+  memcpy(state->hash, initial_hash, sizeof(initial_hash));
 }
 
-void EdonR256Compress(EdonR256State* state, const uint32_t block[static EDONR256_BLOCK_WORDS]) {
+void EdonR256Compress(EdonR256State* state, const uint32_t block[EDONR256_BLOCK_WORDS]) {
   uint32_t* hash = state->hash;
   uint32_t t0, t1, t2, t3, t4, t5, t6, t7;
   uint32_t t8, t9, t10, t11, t12, t13, t14, t15;

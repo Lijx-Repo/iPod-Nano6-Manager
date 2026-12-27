@@ -2,6 +2,7 @@
 
 #include "byteorder.h"
 #include "cipher_tables.h"
+#include <string.h>
 
 enum { HASHAB_BLOCK_SIZE = 16, HASHAB_AES128_ROUNDS = 10 };
 
@@ -67,7 +68,7 @@ static int cipher_cbc(const cipher_profile* profile, uint8_t* output, const uint
     return -1;
   }
 
-  __builtin_memcpy(chaining, initial_chain, sizeof(chaining));
+  memcpy(chaining, initial_chain, sizeof(chaining));
 
   for (size_t offset = 0; offset < length; offset += HASHAB_BLOCK_SIZE) {
     for (size_t position = 0; position < HASHAB_BLOCK_SIZE; position++) {
@@ -76,7 +77,7 @@ static int cipher_cbc(const cipher_profile* profile, uint8_t* output, const uint
 
     for (size_t round = 1; round < HASHAB_AES128_ROUNDS; round++) {
       table_round(profile, state, profile->schedule + round * HASHAB_BLOCK_SIZE, next);
-      __builtin_memcpy(state, next, sizeof(state));
+      memcpy(state, next, sizeof(state));
     }
 
     final_round(profile, state, profile->schedule + HASHAB_AES128_ROUNDS * HASHAB_BLOCK_SIZE, next);
