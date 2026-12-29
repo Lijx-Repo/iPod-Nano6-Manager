@@ -31,7 +31,7 @@ Windows 10 和 11 已包含该 INF 与驱动文件，因此发布包没有复制
 
 ## 为什么发布包没有 Apple 驱动
 
-Apple 的 `AppleIPod.sys`、目录文件和 INF 是 Apple 的专有组件，不是本项目的 MIT 许可内容，也没有被复制进 ZIP。
+Apple 的 `AppleIPod.sys`、目录文件和 INF 是 Apple 的专有组件，不属于本项目的 MITNC-1.0 或上游 MIT 许可内容，也没有被复制进 ZIP。
 
 如果另一台电脑已安装 Apple 的 iPod 支持组件，Windows 驱动仓库里通常会有对应的 `oemNN.inf`。本程序只读取这些系统 INF 来识别是否可恢复，不修改其内容。若电脑从未安装 Apple 驱动，iPad/iPhone 驱动套件也不能代替，本程序只会使用 Windows 的 USBSTOR；这足以完成本管理器所需的全部曲库操作。
 

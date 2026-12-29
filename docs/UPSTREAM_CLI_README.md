@@ -208,7 +208,7 @@ trivially. To run them, copy `iPod_Control` (without `Music`) from a nano 6G int
 
 ## License
 
-[MIT](LICENSE). The vendored hashab code in `vendor/hashab` is under
+[MIT](../LICENSES/MIT-upstream.txt). The vendored hashab code in `vendor/hashab` is under
 [The Unlicense](vendor/hashab/LICENSE).
 
 ipodkit is not affiliated with or endorsed by Apple. iPod and iTunes are trademarks of

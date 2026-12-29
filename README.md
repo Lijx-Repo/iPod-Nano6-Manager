@@ -1,8 +1,10 @@
 # iPod nano 6 Manager — ipodkit fork
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 iPod nano 第 6 代的原生 Windows 管理器、Rust 库、C API 和命令行工具。发布包可在 Windows 10/11 x64 上直接运行，不需要 WSL、iTunes、Python 或单独安装 Rust。
 
-本仓库基于 [`tinaut1986/ipodkit`](https://github.com/tinaut1986/ipodkit) 提交 `df0bb04ea62678fc3800a1926acd712700461e03`，保留其 MIT 许可证与上游历史。
+本仓库基于 [`tinaut1986/ipodkit`](https://github.com/tinaut1986/ipodkit) 提交 `df0bb04ea62678fc3800a1926acd712700461e03`，保留上游历史。上游 ipodkit 代码与文档继续适用原始 MIT 许可证，原文保存在 [`LICENSES/MIT-upstream.txt`](LICENSES/MIT-upstream.txt)。本 fork 的新增修改采用 MIT + NO CLAUDE License（MITNC-1.0），详见 [`LICENSE`](LICENSE) 与 [`NOTICE.md`](NOTICE.md)。
 
 ## 版本 1.3.0 的发布内容
 
@@ -91,9 +93,9 @@ ipodkit-volume.exe     Windows 安全弹出/重新挂载
 
 ## 许可证与第三方组件
 
-- 本项目及 fork 修改：MIT，见 [`LICENSE`](LICENSE)
+- 本 fork 的新增修改：MIT + NO CLAUDE License（MITNC-1.0，SPDX：`LicenseRef-MITNC-1.0`），见 [`LICENSE`](LICENSE)。这是 source-available 许可证，不属于 OSI 认可的开源许可证。
+- 上游项目 `tinaut1986/ipodkit`：MIT，适用于上游代码与文档，原文见 [`LICENSES/MIT-upstream.txt`](LICENSES/MIT-upstream.txt)
 - `third_party/hashab`：来自 `dstaley/hashab`，Unlicense，见 [`third_party/hashab/LICENSE`](third_party/hashab/LICENSE)
-- 上游项目：`tinaut1986/ipodkit`，MIT
 
 完整声明见 [`NOTICE.md`](NOTICE.md)。
 

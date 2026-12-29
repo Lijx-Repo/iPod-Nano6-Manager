@@ -80,4 +80,4 @@ ipodkit-volume.exe eject|mount <盘符>
 - 写入结束看到签名有效提示后再弹出或拔出。不要直接复制文件到 `iPod_Control\Music` 来代替导入。
 - 本发布物包含 9 个日常/高级命令；上游的 `cover`、`rewrite` 和模板导出实验工具未纳入此目录。
 
-许可证见同目录 `LICENSE.txt` 与 `NOTICE.md`。
+许可证见同目录的 `LICENSE.txt`、`NOTICE.md` 与 `licenses` 文件夹。

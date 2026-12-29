@@ -153,6 +153,7 @@ if ($Package) {
     $licenseRoot = Join-Path $staging 'licenses'
     New-Item -ItemType Directory -Path $licenseRoot -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot 'third_party\hashab\LICENSE') -Destination (Join-Path $licenseRoot 'hashab-UNLICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSES\MIT-upstream.txt') -Destination (Join-Path $licenseRoot 'MIT-upstream.txt')
 
     $cliRoot = Join-Path $staging 'ipodkit'
     New-Item -ItemType Directory -Path $cliRoot -Force | Out-Null
@@ -162,6 +163,10 @@ if ($Package) {
     Copy-Item -LiteralPath (Join-Path $guiRoot 'IPODKIT_CLI_ZH.md') -Destination (Join-Path $cliRoot 'README.md')
     Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $cliRoot 'LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $repoRoot 'NOTICE.md') -Destination (Join-Path $cliRoot 'NOTICE.md')
+    $cliLicenseRoot = Join-Path $cliRoot 'licenses'
+    New-Item -ItemType Directory -Path $cliLicenseRoot -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $licenseRoot 'hashab-UNLICENSE.txt') -Destination (Join-Path $cliLicenseRoot 'hashab-UNLICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $licenseRoot 'MIT-upstream.txt') -Destination (Join-Path $cliLicenseRoot 'MIT-upstream.txt')
 
     $driverRoot = Join-Path $staging 'drivers'
     New-Item -ItemType Directory -Path $driverRoot -Force | Out-Null

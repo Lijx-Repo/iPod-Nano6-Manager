@@ -164,7 +164,7 @@ namespace IpodNanoManager
             text.AppendLine("ipodkit（修改版 fork）");
             text.AppendLine("• 用途：iPod nano 6 曲库读取与写入、HashAB 签名和原生命令行工具。");
             text.AppendLine("• 上游：https://github.com/tinaut1986/ipodkit");
-            text.AppendLine("• 许可证：MIT License。");
+            text.AppendLine("• 许可证：fork 修改采用 MIT + NO CLAUDE License（MITNC-1.0）；上游代码保留 MIT License。");
             text.AppendLine();
             text.AppendLine("dstaley/hashab");
             text.AppendLine("• 用途：计算和验证 nano 6 所需的 HashAB 签名。");

@@ -71,7 +71,8 @@ foreach ($file in $actualFiles) {
 $expected = @(
     'iPod Nano 6 Manager.exe', 'build-info.txt', $readmeName, 'LICENSE.txt', 'NOTICE.md',
     'drivers/README.md', 'ipodkit/README.md', 'ipodkit/LICENSE.txt', 'ipodkit/NOTICE.md',
-    'licenses/hashab-UNLICENSE.txt'
+    'licenses/hashab-UNLICENSE.txt', 'licenses/MIT-upstream.txt',
+    'ipodkit/licenses/hashab-UNLICENSE.txt', 'ipodkit/licenses/MIT-upstream.txt'
 )
 foreach ($tool in @('add', 'info', 'list', 'clear', 'remove', 'volume', 'check', 'edit', 'playlist')) {
     $expected += "ipodkit/ipodkit-$tool.exe"

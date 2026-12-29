@@ -65,6 +65,7 @@ drivers\README.md             驱动选择与排错说明
 使用说明.md                    本文件
 LICENSE.txt / NOTICE.md        许可证与第三方声明
 licenses\hashab-UNLICENSE.txt   内置 HashAB 实现的 Unlicense 原文
+licenses\MIT-upstream.txt      上游 ipodkit 的 MIT 许可证原文
 build-info.txt                 版本、构建时间和 GUI SHA-256
 SHA256SUMS.txt                 除自身外所有发布文件的 SHA-256
 ```
@@ -116,4 +117,4 @@ HashAB 的 C 源码使用标准 `memcpy`/`memset` 和可移植的数组参数声
 
 ## 许可证
 
-本项目及 fork 修改采用 MIT。`third_party/hashab` 来自 `dstaley/hashab`，采用 Unlicense。完整声明见发布包中的 `NOTICE.md`。
+本 fork 的新增修改采用 MIT + NO CLAUDE License（MITNC-1.0）。上游 `ipodkit` 代码与文档保留 MIT License，原文见发布包中的 `licenses/MIT-upstream.txt`。`third_party/hashab` 来自 `dstaley/hashab`，采用 Unlicense。完整声明见发布包中的 `NOTICE.md`。
